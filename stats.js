@@ -3,7 +3,9 @@
 /*
  * 統計ページ（stats.html）専用スクリプト。
  * 求人を Supabase から全件取得し、職種カテゴリ・スキル・資格の
- * 件数ランキングと月別推移をブラウザ側で集計して SVG で描く。
+ * 件数ランキングをブラウザ側で集計して SVG で描く。
+ * 折れ線グラフは job_lifecycle_events（追加・終了の履歴）から組み立てる
+ * 「各月末時点の掲載中総数（累積）」で、新規と終了を加味した需要の推移を見る。
  * 集計ロジック（StatsLogic）は DOM に依存しないので Node でも検証できる。
  */
 
@@ -173,6 +175,10 @@ const StatsLogic = (() => {
   // データの実期間に合わせて、最小月から最大月までの連続した月リストを作る。
   function buildMonthRange(jobs) {
     const keys = jobs.map((job) => monthKeyOf(job.created_at)).filter(Boolean);
+    return monthRangeFromKeys(keys);
+  }
+
+  function monthRangeFromKeys(keys) {
     if (!keys.length) return [];
     const min = keys.reduce((a, b) => (a < b ? a : b));
     const max = keys.reduce((a, b) => (a > b ? a : b));
@@ -218,13 +224,47 @@ const StatsLogic = (() => {
     return { ranking, series };
   }
 
-  function aggregateJobs(jobs, { skillAliases } = {}) {
+  // 履歴イベント（added/ended）から、上位項目の「各月末時点の掲載中総数（累積）」を作る。
+  // itemsOf(event) はイベント1件が持つ項目名の配列（求人と同じ形のフィールドを使う）。
+  function buildCumulativeSeries(events, months, itemsOf, topNames) {
+    const monthIndex = new Map(months.map((month, index) => [month, index]));
+    const deltas = new Map(topNames.map((name) => [name, new Array(months.length).fill(0)]));
+    for (const event of events) {
+      const idx = monthIndex.get(monthKeyOf(event.event_date));
+      if (idx === undefined) continue;
+      const sign = event.event_type === "ended" ? -1 : 1;
+      for (const item of itemsOf(event)) {
+        if (deltas.has(item)) deltas.get(item)[idx] += sign;
+      }
+    }
+    return topNames.map((name) => {
+      const delta = deltas.get(name);
+      const values = [];
+      let running = 0;
+      for (let i = 0; i < months.length; i += 1) {
+        running += delta[i];
+        values.push(Math.max(0, running));
+      }
+      return { name, values };
+    });
+  }
+
+  function aggregateJobs(jobs, { skillAliases, events } = {}) {
     const canonicalSkill = buildSkillCanonicalizer(skillAliases);
-    const months = buildMonthRange(jobs);
     const skillSetOf = (field) => (job) =>
       [...new Set(parseSkillList(job[field]).map(canonicalSkill).filter(Boolean))];
+    const categoryOf = (job) => [categorizeTitle(job.title)];
 
-    const categoryDimension = buildDimension(jobs, months, (job) => [categorizeTitle(job.title)], 5);
+    // 折れ線の月軸は履歴イベントの期間（無ければ求人の登録日）で決める。
+    const hasEvents = Array.isArray(events) && events.length > 0;
+    const months = hasEvents
+      ? monthRangeFromKeys([
+          ...jobs.map((job) => monthKeyOf(job.created_at)),
+          ...events.map((event) => monthKeyOf(event.event_date))
+        ].filter(Boolean))
+      : buildMonthRange(jobs);
+
+    const categoryDimension = buildDimension(jobs, months, categoryOf, 5);
     // 「その他」は件数順にかかわらずランキング末尾に置く。
     categoryDimension.ranking.sort((a, b) =>
       (a.name === OTHER_CATEGORY ? 1 : 0) - (b.name === OTHER_CATEGORY ? 1 : 0) || b.count - a.count);
@@ -232,6 +272,16 @@ const StatsLogic = (() => {
     const requiredSkills = buildDimension(jobs, months, skillSetOf("required_skills"), 5);
     const preferredSkills = buildDimension(jobs, months, skillSetOf("preferred_skills"), 5);
     const certifications = buildDimension(jobs, months, (job) => jobCertifications(job), 5);
+
+    // 履歴がある場合、折れ線は「その月に登録された件数」ではなく
+    // 「各月末時点で掲載中だった総数（追加−終了の累積）」に差し替える。
+    if (hasEvents) {
+      const topNames = (dimension) => dimension.series.map((s) => s.name);
+      categoryDimension.series = buildCumulativeSeries(events, months, categoryOf, topNames(categoryDimension));
+      requiredSkills.series = buildCumulativeSeries(events, months, skillSetOf("required_skills"), topNames(requiredSkills));
+      preferredSkills.series = buildCumulativeSeries(events, months, skillSetOf("preferred_skills"), topNames(preferredSkills));
+      certifications.series = buildCumulativeSeries(events, months, (job) => jobCertifications(job), topNames(certifications));
+    }
 
     const withCertification = jobs.filter((job) => jobCertifications(job).length > 0).length;
     const withRequiredCertification = jobs.filter((job) => splitCertifications(job.required_certifications).length > 0).length;
@@ -342,15 +392,36 @@ if (typeof document !== "undefined") {
     return jobs;
   }
 
+  // 追加・終了の履歴イベントを全件取得する（折れ線グラフの累積計算用）。
+  async function fetchAllEvents(onProgress) {
+    const columns = "title,required_skills,preferred_skills,required_certifications,preferred_certifications,event_type,event_date";
+    const events = [];
+    const pageSize = 1000;
+    for (let offset = 0; ; offset += pageSize) {
+      const page = await supabaseRequest(`job_lifecycle_events?select=${columns}&order=event_date.asc,id.asc&limit=${pageSize}&offset=${offset}`);
+      events.push(...page);
+      if (onProgress) onProgress(events.length);
+      if (page.length < pageSize) break;
+    }
+    return events;
+  }
+
   async function loadAndRender() {
     setStatus("集計中… 求人を取得しています。");
     state.supabase = await loadSupabaseConfig();
     const jobs = await fetchAllJobs((count) => setStatus(`集計中… ${count}件取得済み`));
+    let events = [];
+    try {
+      events = await fetchAllEvents();
+    } catch (error) {
+      console.warn("履歴イベントを取得できなかったため登録月ベースで表示します", error);
+    }
     state.stats = StatsLogic.aggregateJobs(jobs, {
-      skillAliases: window.JobParserConfig?.skillAliases || {}
+      skillAliases: window.JobParserConfig?.skillAliases || {},
+      events
     });
     renderAll();
-    setStatus(`集計完了：全${state.stats.total}件（登録日ベース・月単位）`);
+    setStatus(`集計完了：全${state.stats.total}件（折れ線は各月末時点の掲載中総数・追加と終了を加味）`);
   }
 
   function showError(error) {
