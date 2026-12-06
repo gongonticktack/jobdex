@@ -2065,3 +2065,211 @@ a.tab {
     text-align: center;
   }
 }
+
+/* ===== コラージュボード（一覧を貼り紙カードで並べる） =====
+ * 求人一覧（#jobList）を、方眼ボードに紙のカードを貼ったような見た目にする。
+ * 色はすべてパレット変数とその color-mix 派生で作り、パレット切替に追随する。
+ * テーブル風レイアウト（.job-table-head と display:contents の平坦化）をここで打ち消す。 */
+.job-table-head {
+  display: none;
+}
+
+#jobList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 34px 26px;
+  padding-top: 14px;
+  align-items: stretch;
+}
+
+#jobList.empty {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#jobList .job-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 24px 18px 14px;
+  margin-bottom: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px 14px 6px 12px / 12px 6px 14px 5px;
+  background-color: color-mix(in srgb, var(--panel-bg) 86%, var(--text-strong) 5%);
+  background-image:
+    radial-gradient(color-mix(in srgb, var(--muted) 13%, transparent) 1px, transparent 1.4px),
+    linear-gradient(180deg, color-mix(in srgb, var(--text-strong) 4%, transparent), transparent 42%);
+  background-size: 14px 14px, 100% 100%;
+  box-shadow: 6px 8px 0 rgba(0, 0, 0, 0.28), 0 18px 34px rgba(0, 0, 0, 0.26);
+  transition: transform 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+/* マスキングテープ（カード上部の貼り付け表現）。色と角度はカードごとに変える。 */
+#jobList .job-card::before {
+  content: "";
+  position: absolute;
+  top: -13px;
+  left: 50%;
+  width: 98px;
+  height: 27px;
+  transform: translateX(-50%) rotate(-3deg);
+  background: linear-gradient(100deg,
+    color-mix(in srgb, var(--warn) 30%, transparent),
+    color-mix(in srgb, var(--warn) 17%, transparent) 55%,
+    color-mix(in srgb, var(--warn) 26%, transparent));
+  border-left: 1px dashed color-mix(in srgb, var(--warn) 45%, transparent);
+  border-right: 1px dashed color-mix(in srgb, var(--warn) 45%, transparent);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+  z-index: 1;
+}
+
+#jobList .job-card:nth-child(3n+2)::before {
+  transform: translateX(-50%) rotate(2.5deg);
+  background: linear-gradient(100deg,
+    color-mix(in srgb, var(--accent) 26%, transparent),
+    color-mix(in srgb, var(--accent) 14%, transparent) 55%,
+    color-mix(in srgb, var(--accent) 22%, transparent));
+  border-left-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  border-right-color: color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+#jobList .job-card:nth-child(3n)::before {
+  transform: translateX(-50%) rotate(-1.5deg);
+  background: linear-gradient(100deg,
+    color-mix(in srgb, var(--accent-blue) 26%, transparent),
+    color-mix(in srgb, var(--accent-blue) 14%, transparent) 55%,
+    color-mix(in srgb, var(--accent-blue) 22%, transparent));
+  border-left-color: color-mix(in srgb, var(--accent-blue) 42%, transparent);
+  border-right-color: color-mix(in srgb, var(--accent-blue) 42%, transparent);
+}
+
+/* 貼り紙らしいわずかな傾き。ホバーで正面に戻って浮く。 */
+#jobList .job-card:nth-child(4n+1) { transform: rotate(-1.1deg); }
+#jobList .job-card:nth-child(4n+2) { transform: rotate(0.8deg); }
+#jobList .job-card:nth-child(4n+3) { transform: rotate(-0.5deg); }
+#jobList .job-card:nth-child(4n) { transform: rotate(1.2deg); }
+
+#jobList .job-card:hover {
+  transform: rotate(0deg) translateY(-6px);
+  background-color: color-mix(in srgb, var(--panel-bg) 78%, var(--text-strong) 8%);
+  box-shadow: 8px 12px 0 rgba(0, 0, 0, 0.3), 0 26px 44px rgba(0, 0, 0, 0.32);
+  z-index: 2;
+}
+
+/* テーブル平坦化（display:contents とグリッド配置）をカード内レイアウトに戻す */
+#jobList .job-card-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+#jobList .skill-block {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+#jobList .skill-block > div {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  gap: 8px;
+}
+
+#jobList h3 {
+  font-size: 15px;
+  line-height: 1.55;
+  font-weight: 700;
+}
+
+#jobList .company {
+  font-size: 12px;
+  margin-top: 5px;
+}
+
+#jobList .income {
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  background: var(--accent-soft);
+  padding: 6px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+  text-align: center;
+}
+
+#jobList .job-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 2px;
+  font-size: 12px;
+}
+
+#jobList .job-meta span {
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--muted) 20%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 8%, transparent);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+#jobList .skill-block dt {
+  display: block;
+  font-size: 12px;
+  padding-top: 3px;
+}
+
+#jobList .skill-block dd {
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+#jobList .required::before,
+#jobList .certifications::before {
+  content: none;
+}
+
+#jobList .match-summary {
+  margin: 4px 0 6px;
+}
+
+#jobList .job-detail-block {
+  margin: auto 0 0;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line-strong);
+}
+
+#jobList .job-detail-block > summary {
+  margin-left: 0;
+  min-width: 0;
+  white-space: normal;
+}
+
+#jobList .source {
+  margin: 10px 0 0;
+  font-size: 12px;
+}
+
+/* 統計パネルと絞り込みパネルにも紙の質感だけ軽く揃える */
+.stats-panel,
+.insight-column .panel {
+  background-image: radial-gradient(color-mix(in srgb, var(--muted) 9%, transparent) 1px, transparent 1.4px);
+  background-size: 14px 14px;
+}
+
+@media (max-width: 760px) {
+  #jobList {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 30px;
+  }
+
+  #jobList .job-card:nth-child(4n+1) { transform: rotate(-0.7deg); }
+  #jobList .job-card:nth-child(4n+2) { transform: rotate(0.6deg); }
+  #jobList .job-card:nth-child(4n+3) { transform: rotate(-0.4deg); }
+  #jobList .job-card:nth-child(4n) { transform: rotate(0.7deg); }
+  #jobList .job-card:hover { transform: rotate(0deg) translateY(-4px); }
+
+  #jobList h3 { font-size: 14px; }
+}
