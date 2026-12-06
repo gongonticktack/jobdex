@@ -2078,7 +2078,7 @@ a.tab {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: 34px 26px;
-  padding-top: 14px;
+  padding: 14px 10px 6px;
   align-items: stretch;
 }
 
