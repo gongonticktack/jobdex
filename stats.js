@@ -7,6 +7,8 @@
  * 折れ線グラフは job_lifecycle_events（追加・終了の履歴）から組み立てる
  * 「各月末時点の掲載中総数（累積）」で、新規と終了を加味した需要の推移を見る。
  * 集計ロジック（StatsLogic）は DOM に依存しないので Node でも検証できる。
+ * 棒グラフの行と折れ線グラフの凡例はクリックでき、その項目の条件を
+ * クエリパラメータで渡して求人一覧（index.html）へ移動する。
  */
 
 const StatsLogic = (() => {
@@ -465,8 +467,8 @@ if (typeof document !== "undefined") {
       : "-";
     els.skillKinds.textContent = stats.skills.required.ranking.length.toLocaleString("ja-JP");
 
-    renderBarChart(els.categoryBars, stats.categories.ranking, BAR_COLORS.category, stats.total);
-    renderLineChart(els.categoryLines, stats.months, stats.categories.series);
+    renderBarChart(els.categoryBars, stats.categories.ranking, BAR_COLORS.category, stats.total, selectCategory);
+    renderLineChart(els.categoryLines, stats.months, stats.categories.series, selectCategory);
     els.categoryNote.textContent = stats.categories.ranking.length
       ? `職種はタイトルのキーワードで ${StatsLogic.JOB_CATEGORY_RULES.length} カテゴリに丸めています（全${stats.categories.ranking.length}区分・その他を含む）。`
       : "";
@@ -476,16 +478,31 @@ if (typeof document !== "undefined") {
     els.certSummary.textContent = stats.total
       ? `資格指定あり求人は ${coverage.withCertification} 件（全体の ${Math.round(coverage.ratio * 100)}%）、うち必須指定は ${coverage.withRequiredCertification} 件です。`
       : "データがありません";
-    renderBarChart(els.certBars, stats.certifications.ranking.slice(0, 15), BAR_COLORS.certification, stats.total);
-    renderLineChart(els.certLines, stats.months, stats.certifications.series);
+    renderBarChart(els.certBars, stats.certifications.ranking.slice(0, 15), BAR_COLORS.certification, stats.total, selectCertification);
+    renderLineChart(els.certLines, stats.months, stats.certifications.series, selectCertification);
   }
 
   function renderSkills() {
     if (!state.stats) return;
     const type = els.skillType.value === "preferred" ? "preferred" : "required";
     const dimension = state.stats.skills[type];
-    renderBarChart(els.skillBars, dimension.ranking.slice(0, 15), BAR_COLORS.skill, state.stats.total);
-    renderLineChart(els.skillLines, state.stats.months, dimension.series);
+    renderBarChart(els.skillBars, dimension.ranking.slice(0, 15), BAR_COLORS.skill, state.stats.total, selectSkill);
+    renderLineChart(els.skillLines, state.stats.months, dimension.series, selectSkill);
+  }
+
+  // 統計の項目クリックで、その条件を適用した求人一覧（index.html）へ移動する。
+  // 一覧側は app.js の applyUrlFilters がパラメータを読んで同じ絞り込みを再現する。
+  function goToJobList(params) {
+    const query = new URLSearchParams(params).toString();
+    location.href = `index.html?${query}#dashboard`;
+  }
+
+  const selectCategory = (name) => goToJobList({ category: name });
+  const selectCertification = (name) => goToJobList({ cert: name });
+
+  function selectSkill(name) {
+    const type = els.skillType.value === "preferred" ? "preferred" : "required";
+    goToJobList({ skill: name, skillType: type });
   }
 
   function escapeXml(value) {
@@ -499,7 +516,8 @@ if (typeof document !== "undefined") {
   }
 
   // 横棒グラフ（ランキング）。件数ラベルを必ず付ける。
-  function renderBarChart(container, items, color, total) {
+  // onSelect があれば行全体をクリック可能にし、その項目の求人一覧へ移動する。
+  function renderBarChart(container, items, color, total, onSelect) {
     container.innerHTML = "";
     if (!items.length) {
       container.classList.add("empty");
@@ -519,19 +537,39 @@ if (typeof document !== "undefined") {
       const y = index * rowHeight + 4;
       const barWidth = Math.max(2, (item.count / max) * barArea);
       const pct = total ? Math.round((item.count / total) * 1000) / 10 : 0;
+      const clickable = onSelect
+        ? ` class="chart-row is-clickable" tabindex="0" role="link" aria-label="${escapeXml(item.name)}の求人一覧を見る"`
+        : ` class="chart-row"`;
+      const hitArea = onSelect
+        ? `<rect class="chart-hit" x="0" y="${y - 3}" width="${width}" height="${rowHeight}" fill="transparent"></rect>`
+        : "";
       return `
-        <g>
+        <g${clickable}>
           <title>${escapeXml(item.name)}：${item.count}件（${pct}%）</title>
+          ${hitArea}
           <text class="chart-label" x="${labelWidth - 10}" y="${y + barHeight - 4}" text-anchor="end">${escapeXml(truncateLabel(item.name))}</text>
-          <rect x="${labelWidth}" y="${y}" width="${barWidth}" height="${barHeight}" rx="4" fill="${color}" opacity="${index === 0 ? 1 : 0.82}"></rect>
+          <rect class="chart-bar" x="${labelWidth}" y="${y}" width="${barWidth}" height="${barHeight}" rx="4" fill="${color}" opacity="${index === 0 ? 1 : 0.82}"></rect>
           <text class="chart-value" x="${labelWidth + barWidth + 8}" y="${y + barHeight - 4}">${item.count}件</text>
         </g>`;
     }).join("");
     container.innerHTML = `<svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="件数ランキング">${rows}</svg>`;
+    if (onSelect) {
+      container.querySelectorAll(".chart-row").forEach((row, index) => {
+        const activate = () => onSelect(items[index].name);
+        row.addEventListener("click", activate);
+        row.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            activate();
+          }
+        });
+      });
+    }
   }
 
   // 折れ線グラフ（月別推移）。系列ごとに色分けし、各点に件数ラベルを付ける。
-  function renderLineChart(container, months, series) {
+  // onSelect があれば凡例をクリック可能にし、その項目の求人一覧へ移動する。
+  function renderLineChart(container, months, series, onSelect) {
     container.innerHTML = "";
     const visible = series.filter((item) => item.values.some((value) => value > 0));
     if (!months.length || !visible.length) {
@@ -545,12 +583,25 @@ if (typeof document !== "undefined") {
     legend.className = "chart-legend";
     visible.forEach((item, index) => {
       const chip = document.createElement("span");
-      chip.className = "legend-item";
+      chip.className = `legend-item${onSelect ? " is-clickable" : ""}`;
       const swatch = document.createElement("i");
       swatch.style.background = SERIES_COLORS[index % SERIES_COLORS.length];
       const label = document.createElement("span");
       label.textContent = item.name;
       chip.append(swatch, label);
+      if (onSelect) {
+        chip.title = `${item.name}の求人一覧を見る`;
+        chip.tabIndex = 0;
+        chip.setAttribute("role", "link");
+        const activate = () => onSelect(item.name);
+        chip.addEventListener("click", activate);
+        chip.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            activate();
+          }
+        });
+      }
       legend.appendChild(chip);
     });
     container.appendChild(legend);

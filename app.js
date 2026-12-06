@@ -255,7 +255,24 @@ async function init() {
   state.supabase = await loadSupabaseConfig();
   await Promise.all([loadParserSettings(), loadDictionarySettings()]);
   bindEvents();
+  applyUrlFilters();
   await refresh();
+}
+
+// 統計ページ（stats.html）からの遷移パラメータを、既存の絞り込み状態へ反映する。
+// category=職種カテゴリ / skill=スキル名（skillType=required|preferred） / cert=資格名。
+function applyUrlFilters() {
+  const params = new URLSearchParams(location.search);
+  const category = params.get("category");
+  if (category) toggleFacetFilter(category, "category");
+  const skill = params.get("skill");
+  if (skill) {
+    const type = params.get("skillType") === "preferred" ? "preferred" : "required";
+    els.skillTypeFilter.value = type;
+    toggleFacetFilter(skill, "skill", type === "preferred" ? "preferredSkills" : "requiredSkills");
+  }
+  const certification = params.get("cert");
+  if (certification) toggleFacetFilter(certification, "certification");
 }
 
 function bindEvents() {
@@ -1806,6 +1823,7 @@ function isSameFacetFilter(filter, type, key, normalizedName) {
 
 function normalizeFacetName(name, type) {
   if (type === "company") return canonicalCompanyName(name);
+  if (type === "category") return cleanText(name);
   return type === "certification" ? normalizeCertification(name) : normalizeSkill(name);
 }
 
@@ -2137,7 +2155,46 @@ function getJobTimestamp(job) {
   return Number.isNaN(date.getTime()) ? null : date.getTime();
 }
 
+// 職種カテゴリの丸めルール。stats.js の StatsLogic.JOB_CATEGORY_RULES / categorizeTitle と
+// 同じ内容で、統計ページのカテゴリ別件数と一覧の絞り込み結果を一致させる。
+// ルールを変更するときは stats.js 側も合わせて直すこと。
+const JOB_CATEGORY_RULES = [
+  { name: "セキュリティ", patterns: ["セキュリティ", "Security", "Cybersecurity", "\\bSOC\\b", "脆弱性", "ペネトレーション"] },
+  { name: "データ・AI", patterns: ["データサイエンティスト", "データエンジニア", "データアナリスト", "データサイエンス", "データ分析", "データ基盤", "データマネジメント", "データ活用", "データドリブン", "機械学習", "AIエンジニア", "AI/データ", "AI・データ", "LLM", "生成AI", "AI研究", "AI開発", "AIモデル", "Data Scientist", "Data Engineer", "Data Analyst", "Machine Learning"] },
+  { name: "コーポレート", patterns: ["経理", "人事", "法務", "総務", "財務", "FP&A", "M&A", "広報", "調達", "特許", "知財", "知的財産", "監査"] },
+  { name: "コンサルタント", patterns: ["コンサルタント", "コンサルティング", "コンサル", "Consultant", "業務改革", "プロセス改革", "BPR", "ビジネスアナリスト"] },
+  { name: "プロジェクト管理", patterns: ["プロジェクトマネージャ", "プロジェクトマネジメント", "プロジェクトリーダー", "プロジェクト管理", "プログラムマネージャ", "PMO", "ＰＭ", "\\bPM\\b", "プロダクトマネージャ", "プロダクトオーナー", "スクラムマスタ", "マネジメント", "マネージャー", "Manager", "プロジェクト推進", "推進マネージャー"] },
+  { name: "クラウド", patterns: ["クラウド", "AWS", "Azure", "GCP"] },
+  { name: "インフラ・ネットワーク", patterns: ["インフラ", "基盤", "サーバ", "ネットワーク", "プラットフォームエンジニア", "IAM", "認証基盤", "SRE"] },
+  { name: "アーキテクト", patterns: ["アーキテクト", "アーキテクチャ"] },
+  { name: "組込み・制御・生産", patterns: ["組み込み", "組込み", "組込", "ファームウェア", "制御系", "生産管理", "生産技術", "生産DX", "ハードウェア", "施工管理"] },
+  { name: "テスト・QA", patterns: ["テスト", "品質保証", "品質管理", "品質評価", "検証エンジニア", "QA", "試験", "検査"] },
+  { name: "運用・サポート・社内SE", patterns: ["運用", "保守", "ITサービスマネージャ", "サービスマネージャ", "ITSM", "業務管理", "社内SE", "社内ＳＥ", "情報システム", "情シス", "社内システム", "テクニカルサポート", "ヘルプデスク", "カスタマーサポート", "サポートエンジニア", "サポートメンバー", "support", "カスタマーサクセス"] },
+  { name: "アプリケーション開発", patterns: ["アプリケーションエンジニア", "アプリケーション開発", "アプリケーションアーキテクト", "アプリケーションスペシャリスト", "アプリケーション", "フルスタック", "ソフトウェアエンジニア", "ソフトウェア開発", "バックエンド", "フロントエンド", "Webエンジニア", "アプリエンジニア", "アプリ開発"] },
+  { name: "システムエンジニア", patterns: ["システムエンジニア", "システム開発", "開発エンジニア", "システム構築", "システムアナリスト", "システム更改", "\\bSE\\b", "開発", "設計"] },
+  { name: "企画・事業開発・営業", patterns: ["事業企画", "事業開発", "企画提案", "企画", "セールス", "営業", "プリセールス", "ビジネスディベロッパー", "新規事業", "新規ビジネス", "新規サービス", "サービス企画", "ビジネス企画", "デザイナ", "マーケティング", "Marketing", "Designer", "Design", "インキュベーション", "事業探索", "経営変革", "事業構想", "アカウント"] },
+  { name: "研究開発", patterns: ["研究開発", "リサーチ", "技術調査", "技術戦略", "研究職", "研究員", "研究者", "Research", "Scientist", "Researcher"] },
+  { name: "エンジニア（その他）", patterns: ["エンジニア", "テックリード", "技術者", "スペシャリスト", "プロフェッショナル", "リード", "リーダー", "Engineer", "Lead"] }
+];
+const JOB_CATEGORY_OTHER = "その他";
+const compiledJobCategoryRules = JOB_CATEGORY_RULES.map((rule) => ({
+  name: rule.name,
+  regexes: rule.patterns.map((pattern) => new RegExp(pattern, "i"))
+}));
+
+function categorizeJobTitle(title) {
+  const text = String(title || "").normalize("NFKC");
+  for (const rule of compiledJobCategoryRules) {
+    if (rule.regexes.some((regex) => regex.test(text))) return rule.name;
+  }
+  return JOB_CATEGORY_OTHER;
+}
+
 function filterJobsByFacet(jobs, filter) {
+  if (filter.type === "category") {
+    return jobs.filter((job) => categorizeJobTitle(job.title) === filter.name);
+  }
+
   if (filter.type === "certification") {
     return jobs.filter((job) => getJobCertifications(job)
       .some((certification) => normalizeCertification(certification).toLowerCase() === filter.normalizedName));

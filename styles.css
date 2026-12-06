@@ -1878,6 +1878,38 @@ a.tab {
   flex: none;
 }
 
+/* 統計チャートのクリック遷移（一覧へ移動できる行・凡例） */
+.chart-row.is-clickable {
+  cursor: pointer;
+}
+
+.chart-row.is-clickable:hover .chart-bar {
+  opacity: 1;
+}
+
+.chart-row.is-clickable:hover .chart-label {
+  fill: var(--accent);
+}
+
+.chart-row.is-clickable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.legend-item.is-clickable {
+  cursor: pointer;
+}
+
+.legend-item.is-clickable:hover {
+  color: var(--text-strong);
+  text-decoration: underline;
+}
+
+.legend-item.is-clickable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* ===== カラーパレット切替（palette.js / 全ページ共通） ===== */
 .palette-stripe {
   display: flex;
