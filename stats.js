@@ -253,8 +253,13 @@ const StatsLogic = (() => {
 
   function aggregateJobs(jobs, { skillAliases, events } = {}) {
     const canonicalSkill = buildSkillCanonicalizer(skillAliases);
+    // app.js の compactSkillList と同じ整理：より具体的なスキルがある求人では汎用語を落とす。
+    // 一覧側の絞り込み結果と件数を一致させるため、集計でも同じルールを適用する。
+    const compactSkills = (skills) => skills.filter((skill) =>
+      !(skill === "クラウド" && skills.some((name) => ["AWS", "Azure", "GCP", "OCI"].includes(name)))
+      && !(skill === "AI" && skills.some((name) => ["機械学習", "生成AI"].includes(name))));
     const skillSetOf = (field) => (job) =>
-      [...new Set(parseSkillList(job[field]).map(canonicalSkill).filter(Boolean))];
+      compactSkills([...new Set(parseSkillList(job[field]).map(canonicalSkill).filter(Boolean))]);
     const categoryOf = (job) => [categorizeTitle(job.title)];
 
     // 折れ線の月軸は履歴イベントの期間（無ければ求人の登録日）で決める。
