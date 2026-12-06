@@ -3302,6 +3302,10 @@ function findIncomeText(text) {
 }
 
 function parseIncome(raw) {
+  // モデル年収例のようにクラス・役職別に複数のレンジが並ぶ表記は、生テキストを
+  // 年収として扱わず、最も高いレンジ（下限が最大のレンジ）をその求人の年収とする。
+  const model = parseModelIncome(raw);
+  if (model) return model;
   const target = pickIncomeTarget(raw);
   const yenValues = (target.match(/\d[\d,]{4,}/g) || [])
     .map((value) => Number(value.replace(/,/g, "")))
@@ -3314,6 +3318,23 @@ function parseIncome(raw) {
     min: values.length ? Math.min(...values) : null,
     max: values.length ? Math.max(...values) : null
   };
+}
+
+function parseModelIncome(raw) {
+  const text = String(raw || "");
+  const ranges = [];
+  const pattern = /(\d{3,4})\s*万(?:円)?\s*[〜~～\-–]\s*(?:(\d{3,4})\s*万(?:円)?)?/g;
+  for (const match of text.matchAll(pattern)) {
+    const min = Number(match[1]);
+    // 上限が開いているレンジ（「850万円～」）は下限と同値として扱う
+    const max = match[2] ? Number(match[2]) : min;
+    if (Number.isFinite(min) && Number.isFinite(max)) ranges.push({ min, max });
+  }
+  // レンジが1つだけなら通常のパースに任せる
+  if (ranges.length < 2) return null;
+  // 最も高いレンジ = 下限が最大のもの（同点なら上限が大きいほう）
+  ranges.sort((a, b) => (b.min - a.min) || (b.max - a.max));
+  return ranges[0];
 }
 
 function pickIncomeTarget(raw) {
