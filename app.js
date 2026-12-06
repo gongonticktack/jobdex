@@ -245,7 +245,10 @@ const els = {
   cleanupDataButton: document.querySelector("#cleanupDataButton"),
   settingsJobStatus: document.querySelector("#settingsJobStatus"),
   settingsJobList: document.querySelector("#settingsJobList"),
-  template: document.querySelector("#jobCardTemplate")
+  template: document.querySelector("#jobCardTemplate"),
+  jobModal: document.querySelector("#jobModal"),
+  jobModalBody: document.querySelector("#jobModalBody"),
+  jobModalStatus: document.querySelector("#jobModalStatus")
 };
 
 init();
@@ -276,6 +279,12 @@ function applyUrlFilters() {
 }
 
 function bindEvents() {
+  els.jobModal.addEventListener("click", (event) => {
+    if (event.target.closest("[data-job-modal-close]")) closeJobModal();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !els.jobModal.hidden) closeJobModal();
+  });
   document.querySelector("#toggleFilterButton").addEventListener("click", (event) => {
     const expanded = document.querySelector("#explorerFilters").classList.toggle("is-expanded");
     event.currentTarget.setAttribute("aria-expanded", String(expanded));
@@ -1850,30 +1859,29 @@ function renderJobList(container, jobs) {
     setHighlightedText(card.querySelector(".income"), getJobIncomeDisplay(job), highlightTerms);
     card.querySelector(".income").classList.toggle("is-estimated", Boolean(job.salaryEstimate));
     renderMatchSummary(card.querySelector(".match-summary"), getJobMatchSummary(job, highlightTerms));
-    const details = card.querySelector(".job-detail-block");
+    const detailButton = card.querySelector(".job-detail-button");
     let rendered = false;
     let loading = false;
-    details.addEventListener("toggle", async () => {
-      if (!details.open || rendered || loading) return;
+    detailButton.addEventListener("click", async () => {
+      if (loading) return;
+      if (rendered) {
+        openJobModal(card);
+        return;
+      }
       loading = true;
-      const content = card.querySelector(".job-detail-content");
-      content.querySelector("[data-archive-status]")?.remove();
-      const status = document.createElement("p");
-      status.dataset.archiveStatus = "";
       renderJobDetails(card, job, highlightTerms);
-      details.hidden = false;
-      content.prepend(status);
+      openJobModal(card);
       try {
         if (rawJob.archivePending) {
-          status.textContent = "保存した全文を読み込んでいます…";
+          setJobModalStatus("保存した全文を読み込んでいます…");
           await ensureJobArchive(rawJob);
+          renderJobDetails(card, { ...job, referenceInfo: rawJob.referenceInfo, sourceDocument: rawJob.sourceDocument }, highlightTerms);
+          buildJobModalContent(card);
         }
-        renderJobDetails(card, { ...job, referenceInfo: rawJob.referenceInfo, sourceDocument: rawJob.sourceDocument }, highlightTerms);
-        details.hidden = false;
         rendered = true;
-        status.remove();
+        setJobModalStatus("");
       } catch (error) {
-        status.textContent = `全文を取得できませんでした: ${error.message} 閉じて開くと再試行します。`;
+        setJobModalStatus(`全文を取得できませんでした: ${error.message} 閉じて開くと再試行します。`);
       } finally { loading = false; }
     });
     renderJobMeta(card.querySelector(".job-meta"), job);
@@ -1887,6 +1895,47 @@ function renderJobList(container, jobs) {
     source.hidden = !hasSourcePage;
     container.appendChild(card);
   });
+}
+
+// 求人詳細はカード内展開ではなくモーダルで表示する。
+// カード内の .job-detail-content は描画専用の置き場として保持し、
+// モーダルを開くたびにカードの各セクションの複製を流し込む。
+let jobModalLastFocus = null;
+
+function buildJobModalContent(card) {
+  const body = els.jobModalBody;
+  body.innerHTML = "";
+  body.appendChild(card.querySelector(".job-card-head").cloneNode(true));
+  body.appendChild(card.querySelector(".job-meta").cloneNode(true));
+  body.appendChild(card.querySelector(".skill-block").cloneNode(true));
+  const detailBlock = card.querySelector(".job-detail-block");
+  if (detailBlock && !detailBlock.hidden) {
+    body.appendChild(card.querySelector(".job-detail-content").cloneNode(true));
+  }
+  const source = card.querySelector(".source");
+  if (source && !source.hidden) body.appendChild(source.cloneNode(true));
+  els.jobModal.querySelector(".job-modal-dialog").scrollTop = 0;
+}
+
+function openJobModal(card) {
+  buildJobModalContent(card);
+  jobModalLastFocus = document.activeElement;
+  els.jobModal.hidden = false;
+  document.body.style.overflow = "hidden";
+  els.jobModal.querySelector(".job-modal-close").focus();
+}
+
+function closeJobModal() {
+  els.jobModal.hidden = true;
+  document.body.style.overflow = "";
+  setJobModalStatus("");
+  if (jobModalLastFocus instanceof HTMLElement) jobModalLastFocus.focus();
+  jobModalLastFocus = null;
+}
+
+function setJobModalStatus(text) {
+  els.jobModalStatus.hidden = !text;
+  els.jobModalStatus.textContent = text || "";
 }
 
 function renderJobDetails(card, job, highlightTerms) {

@@ -301,6 +301,15 @@
       </section>
     </main>
 
+    <div class="job-modal" id="jobModal" hidden>
+      <div class="job-modal-backdrop" data-job-modal-close></div>
+      <div class="job-modal-dialog" role="dialog" aria-modal="true" aria-label="求人詳細">
+        <button type="button" class="job-modal-close" data-job-modal-close aria-label="閉じる">×</button>
+        <p class="job-modal-status" id="jobModalStatus" hidden></p>
+        <div class="job-modal-body" id="jobModalBody"></div>
+      </div>
+    </div>
+
     <template id="jobCardTemplate">
       <article class="job-card">
         <div class="job-card-head">
@@ -322,8 +331,8 @@
             <dd class="certifications"></dd>
           </div>
         </dl>
-        <details class="job-detail-block">
-          <summary><span class="detail-closed-label">詳細を確認</span><span class="detail-open-label">詳細を閉じる</span></summary>
+        <button type="button" class="job-detail-button">詳細を確認</button>
+        <div class="job-detail-block" hidden>
           <div class="job-detail-content">
           <section><h4>歓迎スキル</h4><div class="preferred"></div></section>
           <section>
@@ -337,7 +346,7 @@
           <section class="income-estimate" hidden><h4>推定年収の根拠</h4><p class="income-estimate-text"></p><a class="income-estimate-source" target="_blank" rel="noreferrer"></a></section>
           <details class="source-document" hidden><summary>保存した求人全文</summary><p class="source-document-date"></p><pre class="source-document-text"></pre></details>
           </div>
-        </details>
+        </div>
         <a class="source" target="_blank" rel="noreferrer">求人ページ</a>
       </article>
     </template>
