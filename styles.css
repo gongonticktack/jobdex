@@ -2309,7 +2309,9 @@ a.tab {
 
 #jobList .job-detail-button {
   /* カード下端に全幅の塗りボタンとして置く。手切り風の不揃いな角丸と
-     ベタッとしたオフセット影でコラージュの世界観に合わせる */
+     ベタッとしたオフセット影でコラージュの世界観に合わせる。
+     基本スタイルの width: fit-content を打ち消して全幅にする */
+  width: auto;
   margin: auto 0 0;
   align-self: stretch;
   min-height: 44px;
