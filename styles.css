@@ -2231,6 +2231,13 @@ a.tab {
   content: none;
 }
 
+/* ≤1080px のテーブル時代の配置指定が、スキル行の内側グリッドに効いてしまうのを打ち消す */
+#jobList .required,
+#jobList .certifications {
+  grid-column: auto;
+  grid-row: auto;
+}
+
 #jobList .match-summary {
   margin: 4px 0 6px;
 }
