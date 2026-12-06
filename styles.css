@@ -963,22 +963,35 @@ select {
 .job-detail-button {
   width: fit-content;
   max-width: 100%;
-  min-height: 32px;
+  min-height: 38px;
   margin-top: 12px;
-  padding: 6px 9px;
-  border: 1px solid color-mix(in srgb, var(--muted) 20%, transparent);
-  border-radius: 7px;
-  background: var(--tab-bg);
-  color: var(--text-soft);
-  font-size: 12px;
+  padding: 8px 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 8px;
+  /* 塗りボタンとして「押せる」ことを一目で示す（サイトのアクティブタブと同じ配色） */
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 95%, transparent), color-mix(in srgb, var(--accent-blue) 92%, transparent));
+  color: var(--on-accent);
+  font-size: 13px;
   font-weight: 900;
   cursor: pointer;
   line-height: 20px;
+  transition: transform 120ms ease, box-shadow 120ms ease, filter 120ms ease;
+}
+
+.job-detail-button::after {
+  content: "→";
+  margin-left: 8px;
+  font-weight: 900;
 }
 
 .job-detail-button:hover {
-  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
-  color: var(--accent-strong);
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+
+.job-detail-button:active {
+  transform: translateY(1px);
+  filter: brightness(0.97);
 }
 
 .job-detail-block > summary {
@@ -2295,15 +2308,27 @@ a.tab {
 }
 
 #jobList .job-detail-button {
-  /* カード下端に切り取り線風の区切りとともに置く */
+  /* カード下端に全幅の塗りボタンとして置く。手切り風の不揃いな角丸と
+     ベタッとしたオフセット影でコラージュの世界観に合わせる */
   margin: auto 0 0;
   align-self: stretch;
-  padding: 10px 4px 2px;
-  border: 0;
-  border-top: 1px dashed var(--line-strong);
-  border-radius: 0;
-  background: none;
-  text-align: left;
+  min-height: 44px;
+  padding: 11px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 9px 4px 10px 5px / 5px 10px 4px 9px;
+  font-size: 13px;
+  text-align: center;
+  box-shadow: 3px 4px 0 rgba(0, 0, 0, 0.25);
+}
+
+#jobList .job-detail-button:hover {
+  transform: translateY(-1px);
+  box-shadow: 4px 6px 0 rgba(0, 0, 0, 0.28);
+}
+
+#jobList .job-detail-button:active {
+  transform: translateY(2px);
+  box-shadow: 1px 2px 0 rgba(0, 0, 0, 0.25);
 }
 
 #jobList .source {
