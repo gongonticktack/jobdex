@@ -1488,7 +1488,8 @@ function updateCompanyOptions() {
     select.value = companies.includes(current) || current === "custom" ? current : companies[0];
   });
   syncCompanySelect(els.crawlCompanySelect, els.companyName);
-  if (els.crawlCompanySelect.value === previousCrawlCompany) {
+  const configUrl = window.JobParserConfig?.companies?.[els.crawlCompanySelect.value]?.listUrl || "";
+  if (els.crawlCompanySelect.value === previousCrawlCompany && previousCrawlUrl && previousCrawlUrl !== configUrl) {
     els.crawlUrl.value = previousCrawlUrl;
   }
   syncCompanySelect(els.manualCompanySelect, els.manualCompanyName);
@@ -2862,9 +2863,9 @@ function syncCompanySelect(select, input) {
   const isCustom = select.value === "custom";
   input.disabled = !isCustom;
   if (!isCustom) input.value = select.value;
+  const companyField = input.closest?.("label");
+  if (companyField) companyField.hidden = !isCustom;
   if (select === els.crawlCompanySelect) {
-    const companyField = input.closest?.("label");
-    if (companyField) companyField.hidden = !isCustom;
     const url = window.JobParserConfig?.companies?.[select.value]?.listUrl;
     els.crawlUrl.value = isCustom ? "" : url || "";
   }

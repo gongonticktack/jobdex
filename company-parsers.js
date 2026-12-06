@@ -327,6 +327,69 @@ window.JobParserConfig = {
         "必須", "歓迎", "経験", "資格", "以下", "いずれ", "顧客", "お客さま", "案件",
         "行った", "関わった", "複数", "業界", "一連", "クラス", "ご経験"
       ]
+    },
+    "SCSK株式会社": {
+      listUrl: "https://hrmos.co/pages/scsk-recruit/jobs",
+      aliases: ["SCSK"],
+      titlePattern: ".+",
+      titleMatchIndex: 0,
+      headings: {},
+      sectionHeadings: [],
+      ignoreSkillPatterns: []
+    },
+    "TIS株式会社": {
+      listUrl: "https://hrmos.co/pages/tissaiyo/jobs",
+      aliases: ["TIS"],
+      titlePattern: ".+",
+      titleMatchIndex: 0,
+      headings: {},
+      sectionHeadings: [],
+      ignoreSkillPatterns: []
+    },
+    "伊藤忠テクノソリューションズ株式会社": {
+      listUrl: "https://ctc.jposting.net/u/job.phtml",
+      aliases: ["CTC", "伊藤忠テクノソリューションズ"],
+      titlePattern: ".+",
+      titleMatchIndex: 0,
+      headings: {},
+      sectionHeadings: [],
+      ignoreSkillPatterns: []
+    },
+    "株式会社大塚商会": {
+      listUrl: "https://jinzai.otsuka-shokai.co.jp/career/recruit/category-se.html",
+      aliases: ["大塚商会"],
+      titlePattern: ".+",
+      titleMatchIndex: 0,
+      headings: {},
+      sectionHeadings: [],
+      ignoreSkillPatterns: []
+    },
+    "株式会社日立製作所": {
+      listUrl: "https://hitachi.jposting.net/u/job.phtml",
+      aliases: ["日立製作所", "日立", "Hitachi"],
+      titlePattern: ".+",
+      titleMatchIndex: 0,
+      headings: {},
+      sectionHeadings: [],
+      ignoreSkillPatterns: []
+    },
+    "Google合同会社": {
+      listUrl: "https://www.google.com/about/careers/applications/jobs/",
+      aliases: ["Google", "グーグル"],
+      titlePattern: ".+",
+      titleMatchIndex: 0,
+      headings: {},
+      sectionHeadings: [],
+      ignoreSkillPatterns: []
+    },
+    "アマゾン ウェブ サービス ジャパン合同会社": {
+      listUrl: "https://www.amazon.jobs/en/search",
+      aliases: ["AWS", "Amazon Web Services", "アマゾンウェブサービス"],
+      titlePattern: ".+",
+      titleMatchIndex: 0,
+      headings: {},
+      sectionHeadings: [],
+      ignoreSkillPatterns: []
     }
   },
   skillDictionary: [
