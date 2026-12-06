@@ -2076,10 +2076,12 @@ a.tab {
 
 #jobList {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  /* 列の最小幅（320px）を保証しつつ、コンテナより広くはならない */
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
   gap: 34px 26px;
   padding: 14px 10px 6px;
   align-items: stretch;
+  min-width: 0;
 }
 
 #jobList.empty {
@@ -2090,6 +2092,8 @@ a.tab {
   position: relative;
   display: flex;
   flex-direction: column;
+  /* グリッド列幅がそのままカード幅になるよう、内容で幅が変わらないようにする */
+  min-width: 0;
   padding: 24px 18px 14px;
   margin-bottom: 0;
   border: 1px solid var(--line-strong);
@@ -2159,9 +2163,17 @@ a.tab {
 /* テーブル平坦化（display:contents とグリッド配置）をカード内レイアウトに戻す */
 #jobList .job-card-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 8px;
+}
+
+/* タイトル側は最低限の幅（160px）を確保し、入りきらない場合は
+   年収ピル側が下の行へ回る。タイトルが1文字幅まで潰れるのを防ぐ。 */
+#jobList .job-card-head > div {
+  flex: 1 1 160px;
+  min-width: 0;
 }
 
 #jobList .skill-block {
@@ -2188,6 +2200,12 @@ a.tab {
 }
 
 #jobList .income {
+  /* 基本スタイルの flex: 0 0 auto（縮まない）を打ち消す。
+     長い年収テキストでもカード幅を押し広げず、必要なら下の行に回って
+     最大3行までで省略する（全文は詳細内にも表示される）。 */
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
   background: var(--accent-soft);
   padding: 6px 10px;
@@ -2195,7 +2213,12 @@ a.tab {
   font-size: 12px;
   line-height: 1.45;
   white-space: normal;
+  overflow-wrap: anywhere;
   text-align: center;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
 
 #jobList .job-meta {
@@ -2213,6 +2236,9 @@ a.tab {
   background: color-mix(in srgb, var(--muted) 8%, transparent);
   font-size: 11px;
   line-height: 1.5;
+  /* 長いチップでもカード幅を超えない */
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 #jobList .skill-block dt {
