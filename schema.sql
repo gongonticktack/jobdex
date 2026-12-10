@@ -82,6 +82,14 @@ CREATE TABLE IF NOT EXISTS company_parser_configs (
 
 CREATE INDEX IF NOT EXISTS idx_jobs_company_id ON jobs(company_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_crawled_at ON jobs(crawled_at DESC);
+-- Added 2026-12-10 for list paging performance (see
+-- migrations/2026-12-10-performance-indexes.sql). The list query orders by
+-- (crawled_at DESC, id DESC); the income filter ranges over both income
+-- columns; job_skills is joined from both directions.
+CREATE INDEX IF NOT EXISTS idx_jobs_crawled_id ON jobs(crawled_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_jobs_income_range ON jobs(annual_income_min, annual_income_max);
+CREATE INDEX IF NOT EXISTS idx_job_skills_skill_job ON job_skills(skill_id, job_id);
+CREATE INDEX IF NOT EXISTS idx_job_skills_job_skill ON job_skills(job_id, skill_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_required_skills ON jobs USING GIN (required_skills);
 CREATE INDEX IF NOT EXISTS idx_jobs_preferred_skills ON jobs USING GIN (preferred_skills);
 CREATE INDEX IF NOT EXISTS idx_job_skills_skill_type ON job_skills(skill_type);

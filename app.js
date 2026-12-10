@@ -187,8 +187,15 @@ const state = {
   incomeFilter: {
     min: INCOME_FILTER_MIN,
     max: INCOME_FILTER_MAX
-  }
+  },
+  // The list renders at most this many cards; "もっと見る" raises it.
+  jobListLimit: 100,
+  jobListSignature: ""
 };
+
+// Bumped after every successful write so later reads bypass the edge cache
+// (the Worker keys its cache by URL, and reads carry this token as __v).
+let dbCacheEpoch = 0;
 
 const els = {
   tabs: document.querySelectorAll(".tab"),
@@ -215,6 +222,9 @@ const els = {
   sortMenuButton: document.querySelector("#sortMenuButton"),
   sortMenu: document.querySelector("#sortMenu"),
   jobList: document.querySelector("#jobList"),
+  jobListMore: document.querySelector("#jobListMore"),
+  jobListMoreButton: document.querySelector("#jobListMoreButton"),
+  jobListMoreCount: document.querySelector("#jobListMoreCount"),
   regionFilter: document.querySelector("#regionFilter"),
   regionCount: document.querySelector("#regionCount"),
   resultCount: document.querySelector("#resultCount"),
@@ -294,6 +304,10 @@ function bindEvents() {
     render();
   });
   els.resetAllFilters.addEventListener("click", resetAllFilters);
+  els.jobListMoreButton?.addEventListener("click", () => {
+    state.jobListLimit += 100;
+    render();
+  });
   els.tabs.forEach((tab) => {
     tab.addEventListener("click", () => switchView(tab.dataset.view));
   });
@@ -681,11 +695,10 @@ async function pruneSupabaseJobSkillsOutsideDictionary(skillEntries) {
   const allowed = new Set(normalizeDictionaryEntries(skillEntries, "skill")
     .map((entry) => normalizeDictionaryKey(entry.term))
     .filter(Boolean));
-  const rows = [];
-  for (let offset = 0; ; offset += 1000) {
-    const page = await supabaseRequest(`jobs?select=id,required_skills,preferred_skills&order=id&limit=1000&offset=${offset}`);
-    rows.push(...page); if (page.length < 1000) break;
-  }
+  const rows = await fetchPagedRows({
+    buildPath: (limit, offset) => `jobs?select=id,required_skills,preferred_skills&order=id&limit=${limit}&offset=${offset}`,
+    pageSize: 1000
+  });
   for (const row of rows) {
     const requiredSkills = filterSkillsByDictionary(row.required_skills || [], allowed);
     const preferredSkills = filterSkillsByDictionary(row.preferred_skills || [], allowed);
@@ -873,9 +886,11 @@ async function loadSupabaseConfig() {
   }
 }
 
-async function supabaseRequest(path, options = {}) {
+async function supabaseFetch(path, options = {}) {
   if (!state.supabase) throw new Error("Supabase config is not loaded");
-  const response = await fetch(`${state.supabase.url}/rest/v1/${path}`, {
+  const method = (options.method || "GET").toUpperCase();
+  const isRead = method === "GET";
+  const init = {
     ...options,
     headers: {
       apikey: state.supabase.key,
@@ -884,31 +899,110 @@ async function supabaseRequest(path, options = {}) {
       prefer: "return=representation",
       ...(options.headers || {})
     }
-  });
+  };
+  // Reads go through the Worker's /api/db proxy so Cloudflare can cache them
+  // at the edge; writes always go straight to Supabase. After a write the
+  // epoch token changes, so subsequent reads use fresh cache keys.
+  let response;
+  if (isRead) {
+    const separator = path.includes("?") ? "&" : "?";
+    const proxiedPath = dbCacheEpoch ? `${path}${separator}__v=${dbCacheEpoch}` : path;
+    response = await fetch(`/api/db/${proxiedPath}`, init);
+    if (!response.ok && !(response.headers.get("content-type") || "").includes("json")) {
+      // The proxy is unavailable (e.g. the page is not served by the Worker):
+      // fall back to a direct Supabase request.
+      response = await fetch(`${state.supabase.url}/rest/v1/${path}`, init);
+    }
+  } else {
+    response = await fetch(`${state.supabase.url}/rest/v1/${path}`, init);
+  }
   const text = await response.text();
   const body = text ? JSON.parse(text) : null;
   if (!response.ok) {
     const detail = body?.message || body?.hint || response.statusText;
     throw new Error(`Supabase ${response.status}: ${detail} (${path})`);
   }
+  if (!isRead) dbCacheEpoch = Date.now();
+  return { body, headers: response.headers };
+}
+
+async function supabaseRequest(path, options = {}) {
+  const { body } = await supabaseFetch(path, options);
   return body;
 }
 
-async function getSupabaseJobs({ summaryOnly = false, onPage } = {}) {
-  const jobs = [];
-  // Search/filter fields stay available; the large source archive is fetched on demand.
-  const columns = summaryOnly
-    ? "id,title,description,annual_income_min,annual_income_max,annual_income_raw,required_skills,preferred_skills,appeal_points,required_language,required_certifications,preferred_language,preferred_certifications,location,notes,input_method,source_url,crawled_at,companies(name)"
-    : "*,companies(name)";
-  // Full source archives are large; keep each database response bounded.
-  const pageSize = 200;
-  for (let offset = 0; ; offset += pageSize) {
-    const page = await supabaseRequest(`jobs?select=${columns}&order=crawled_at.desc,id.desc&limit=${pageSize}&offset=${offset}`);
-    jobs.push(...page.map(row => ({ ...toClientJob(row), ...(summaryOnly ? { archivePending: true } : {}) })));
-    if (onPage && page.length) await onPage([...jobs]);
-    if (page.length < pageSize) break;
+// Like supabaseRequest, but also returns the total row count PostgREST
+// reports in Content-Range when the caller asks for count=exact.
+async function supabaseCountedRequest(path, options = {}) {
+  const { body, headers } = await supabaseFetch(path, {
+    ...options,
+    headers: { prefer: "count=exact", ...(options.headers || {}) }
+  });
+  const range = headers.get("content-range") || "";
+  const total = Number(range.split("/")[1]);
+  return { rows: Array.isArray(body) ? body : [], total: Number.isFinite(total) ? total : null };
+}
+
+// Fetches every page of a PostgREST list query. The first page comes back
+// alone (optionally smaller, for a fast first paint); the remaining pages
+// are fetched in parallel batches and reported through onProgress in order.
+async function fetchPagedRows({ buildPath, pageSize = 200, firstPageSize = 0, concurrency = 4, onProgress = null }) {
+  const firstSize = firstPageSize || pageSize;
+  let first = null;
+  try {
+    first = await supabaseCountedRequest(buildPath(firstSize, 0));
+  } catch {
+    // Count probe unavailable (offline, proxy down, or a stubbed transport in
+    // tests): fetch the first page plainly and page sequentially instead.
+    first = { rows: await supabaseRequest(buildPath(firstSize, 0)), total: null };
   }
-  return jobs;
+  const rows = [...first.rows];
+  if (onProgress && rows.length) await onProgress([...rows]);
+  if (first.total === null) {
+    // No count available: fall back to sequential paging until a short page.
+    let offset = firstSize;
+    let previousSize = first.rows.length;
+    let previousLimit = firstSize;
+    while (previousSize >= previousLimit) {
+      const page = await supabaseRequest(buildPath(pageSize, offset));
+      rows.push(...page);
+      if (onProgress && page.length) await onProgress([...rows]);
+      previousSize = page.length;
+      previousLimit = pageSize;
+      offset += pageSize;
+    }
+    return rows;
+  }
+  const offsets = [];
+  for (let offset = firstSize; offset < first.total; offset += pageSize) offsets.push(offset);
+  for (let index = 0; index < offsets.length; index += concurrency) {
+    const batch = offsets.slice(index, index + concurrency);
+    const pages = await Promise.all(batch.map((offset) => supabaseRequest(buildPath(pageSize, offset))));
+    pages.forEach((page) => rows.push(...page));
+    if (onProgress) await onProgress([...rows]);
+  }
+  return rows;
+}
+
+// Columns the list view needs. The large free-text columns (description,
+// notes, reference_info) are deliberately excluded: they made up most of the
+// payload and are fetched per job when its detail modal opens instead.
+const JOB_SUMMARY_COLUMNS = "id,title,annual_income_min,annual_income_max,annual_income_raw,required_skills,preferred_skills,appeal_points,required_language,required_certifications,preferred_language,preferred_certifications,location,input_method,source_url,crawled_at,companies(name)";
+
+async function getSupabaseJobs({ summaryOnly = false, onPage } = {}) {
+  const columns = summaryOnly ? JOB_SUMMARY_COLUMNS : "*,companies(name)";
+  const toClient = (row) => ({
+    ...toClientJob(row),
+    ...(summaryOnly ? { archivePending: true, detailsPending: true } : {})
+  });
+  const rows = await fetchPagedRows({
+    buildPath: (limit, offset) => `jobs?select=${columns}&order=crawled_at.desc,id.desc&limit=${limit}&offset=${offset}`,
+    pageSize: 200,
+    // The dashboard paints after the first 50 summaries; the rest streams in.
+    firstPageSize: summaryOnly ? 50 : 200,
+    onProgress: onPage ? async (partial) => onPage(partial.map(toClient)) : null
+  });
+  return rows.map(toClient);
 }
 
 const jobArchiveRequests = new Map();
@@ -926,6 +1020,32 @@ async function ensureJobArchive(job) {
     request.finally(() => jobArchiveRequests.delete(job)).catch(() => {});
   }
   return jobArchiveRequests.get(job);
+}
+
+const jobDetailsRequests = new Map();
+// Jobs loaded for the list skip the large text columns; fetch them (plus the
+// source archive) in a single request the first time the detail modal opens.
+async function ensureJobDetails(job) {
+  if (!job.detailsPending) return ensureJobArchive(job);
+  if (!jobDetailsRequests.has(job)) {
+    const request = (async () => {
+      const rows = await supabaseRequest(`jobs?select=description,notes,reference_info&id=eq.${encodeURIComponent(job.id)}&limit=1`);
+      if (!rows.length) throw new Error("求人が見つかりません。再読み込みしてください。");
+      const archive = decodeJobReference(rows[0].reference_info);
+      Object.assign(job, {
+        description: rows[0].description || "",
+        notes: rows[0].notes || "",
+        referenceInfo: archive.referenceInfo || "",
+        sourceDocument: archive.sourceDocument || null,
+        detailsPending: false,
+        archivePending: false
+      });
+      return job;
+    })();
+    jobDetailsRequests.set(job, request);
+    request.finally(() => jobDetailsRequests.delete(job)).catch(() => {});
+  }
+  return jobDetailsRequests.get(job);
 }
 
 async function saveSupabaseJobs(jobs) {
@@ -1294,7 +1414,28 @@ function render() {
   renderSkillChart(visibleJobs);
   renderCertificationChart(visibleJobs);
   renderCompanyChart(visibleJobs);
-  renderJobList(els.jobList, sortedJobs);
+  // Cap how many cards enter the DOM at once; the limit resets whenever the
+  // filter/sort signature changes and grows via the "もっと見る" button.
+  const signature = JSON.stringify([
+    els.searchInput.value.trim(),
+    state.activeFacetFilters.map((filter) => `${filter.type}:${filter.key || ""}:${filter.normalizedName || filter.name}`),
+    state.regionFilter,
+    state.incomeFilter.min,
+    state.incomeFilter.max,
+    state.sortKey
+  ]);
+  if (signature !== state.jobListSignature) {
+    state.jobListSignature = signature;
+    state.jobListLimit = 100;
+  }
+  renderJobList(els.jobList, sortedJobs.slice(0, state.jobListLimit));
+  if (els.jobListMore) {
+    const remaining = sortedJobs.length - state.jobListLimit;
+    els.jobListMore.hidden = remaining <= 0;
+    if (remaining > 0 && els.jobListMoreCount) {
+      els.jobListMoreCount.textContent = `残り ${remaining.toLocaleString("ja-JP")} 件`;
+    }
+  }
   renderExplorerControls(visibleJobs);
   renderSettingsJobList();
 }
@@ -1872,10 +2013,10 @@ function renderJobList(container, jobs) {
       renderJobDetails(card, job, highlightTerms);
       openJobModal(card);
       try {
-        if (rawJob.archivePending) {
-          setJobModalStatus("保存した全文を読み込んでいます…");
-          await ensureJobArchive(rawJob);
-          renderJobDetails(card, { ...job, referenceInfo: rawJob.referenceInfo, sourceDocument: rawJob.sourceDocument }, highlightTerms);
+        if (rawJob.detailsPending || rawJob.archivePending) {
+          setJobModalStatus("詳細を読み込んでいます…");
+          await ensureJobDetails(rawJob);
+          renderJobDetails(card, { ...job, description: rawJob.description, notes: rawJob.notes, referenceInfo: rawJob.referenceInfo, sourceDocument: rawJob.sourceDocument }, highlightTerms);
           buildJobModalContent(card);
         }
         rendered = true;

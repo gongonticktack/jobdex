@@ -821,6 +821,26 @@ select {
   box-shadow: none;
   background: var(--panel-bg);
   transition: border-color 160ms ease, transform 160ms ease, background 160ms ease;
+  /* Off-screen cards skip layout/paint work until they approach the viewport. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+
+.job-list-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px 0 4px;
+}
+
+.job-list-more[hidden] {
+  display: none;
+}
+
+.job-list-more-count {
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .job-card:hover {

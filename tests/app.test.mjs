@@ -142,26 +142,42 @@ test('database loading reads beyond the default 1000-row cap and preserves every
  assert.equal(vm.runInContext('requests.length',ctx),7);
 });
 
-test('summary loading excludes archives and publishes each page before requesting the next',async()=>{
+test('summary loading excludes archives and body text, and publishes the first 50 before the rest',async()=>{
  const ctx=setup();
  vm.runInContext(`var pages=[];
+ var dataset=Array.from({length:201},(_,i)=>({id:i+1,title:'開発',companies:{name:'NEC'}}));
  supabaseRequest=async path=>{
   requests.push(path);
   const query=new URL('https://example.test/'+path).searchParams;
-  if(Number(query.get('offset'))===200) {
-   if(pages.length!==1 || pages[0].length!==200) throw Error('First page was not published');
-   return [{id:201,title:'後続求人',description:'検索対象の本文',companies:{name:'NEC'}}];
-  }
-  return Array.from({length:200},(_,id)=>({id,title:'開発',companies:{name:'NEC'}}));
+  const offset=Number(query.get('offset'));const limit=Number(query.get('limit'));
+  return dataset.slice(offset,offset+limit);
  };`,ctx);
  const jobs=await vm.runInContext('getSupabaseJobs({summaryOnly:true,onPage:jobs=>pages.push(jobs)})',ctx);
- assert.equal(jobs.length,201);assert.equal(jobs[200].description,'検索対象の本文');
- assert.equal(jobs[200].archivePending,true);assert.equal(jobs[200].sourceDocument,null);
- assert.equal(vm.runInContext('pages[0].length',ctx),200);
+ assert.equal(jobs.length,201);
+ assert.equal(jobs[200].archivePending,true);assert.equal(jobs[200].detailsPending,true);
+ assert.equal(jobs[200].sourceDocument,null);assert.equal(jobs[200].description,'');
+ assert.equal(vm.runInContext('pages[0].length',ctx),50);
  for(const path of vm.runInContext('requests',ctx)){
   const select=new URL('https://example.test/'+path).searchParams.get('select');
-  assert(!select.includes('*'));assert(!select.includes('reference_info'));assert(select.includes('required_skills'));
+  assert(!select.includes('*'));assert(!select.includes('reference_info'));
+  assert(!select.includes('description'));assert(!select.includes('notes'));
+  assert(select.includes('required_skills'));
  }
+});
+
+test('job details are fetched on demand with body text and archive in one request',async()=>{
+ const ctx=setup();
+ vm.runInContext(`var job={id:7,title:'開発',detailsPending:true,archivePending:true};
+ supabaseRequest=async path=>{requests.push(path);return [{description:'本文',notes:'補足',reference_info:encodeJobReference({referenceInfo:'条件',sourceDocument:{fullText:'全文'}})}];};`,ctx);
+ await vm.runInContext('ensureJobDetails(job)',ctx);
+ assert.equal(vm.runInContext('job.description',ctx),'本文');
+ assert.equal(vm.runInContext('job.notes',ctx),'補足');
+ assert.equal(vm.runInContext('job.detailsPending',ctx),false);
+ assert.equal(vm.runInContext('job.archivePending',ctx),false);
+ assert.equal(vm.runInContext('job.sourceDocument.fullText',ctx),'全文');
+ assert.equal(vm.runInContext('requests.length',ctx),1);
+ const select=new URL('https://example.test/'+vm.runInContext('requests[0]',ctx)).searchParams.get('select');
+ assert(select.includes('description'));assert(select.includes('reference_info'));
 });
 
 test('archive requests are shared, cached and retryable without losing summary fields',async()=>{

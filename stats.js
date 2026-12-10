@@ -368,49 +368,83 @@ if (typeof document !== "undefined") {
     return { url: url.replace(/\/$/, ""), key };
   }
 
-  async function supabaseRequest(path) {
-    const response = await fetch(`${state.supabase.url}/rest/v1/${path}`, {
+  async function supabaseFetch(path, extraHeaders = {}) {
+    const init = {
       headers: {
         apikey: state.supabase.key,
         authorization: `Bearer ${state.supabase.key}`,
-        "content-type": "application/json"
+        "content-type": "application/json",
+        ...extraHeaders
       }
-    });
+    };
+    // Reads go through the Worker's /api/db proxy for edge caching; fall back
+    // to a direct request when the proxy is not serving this page.
+    let response = await fetch(`/api/db/${path}`, init);
+    if (!response.ok && !(response.headers.get("content-type") || "").includes("json")) {
+      response = await fetch(`${state.supabase.url}/rest/v1/${path}`, init);
+    }
     const text = await response.text();
     const body = text ? JSON.parse(text) : null;
     if (!response.ok) {
       const detail = body?.message || body?.hint || response.statusText;
       throw new Error(`Supabase ${response.status}: ${detail} (${path})`);
     }
+    return { body, headers: response.headers };
+  }
+
+  async function supabaseRequest(path) {
+    const { body } = await supabaseFetch(path);
     return body;
   }
 
-  // app.js と同じく200件ずつページングして全件取得する。
+  // Fetches all pages of a query: the first page also returns the total count
+  // (count=exact), then the remaining pages load in parallel batches.
+  async function fetchAllPages(buildPath, pageSize, onProgress) {
+    const first = await supabaseFetch(buildPath(pageSize, 0), { prefer: "count=exact" });
+    const rows = [...(Array.isArray(first.body) ? first.body : [])];
+    if (onProgress) onProgress(rows.length);
+    const total = Number((first.headers.get("content-range") || "").split("/")[1]);
+    if (!Number.isFinite(total)) {
+      let offset = pageSize;
+      let previousSize = rows.length;
+      while (previousSize >= pageSize) {
+        const page = await supabaseRequest(buildPath(pageSize, offset));
+        rows.push(...page);
+        if (onProgress) onProgress(rows.length);
+        previousSize = page.length;
+        offset += pageSize;
+      }
+      return rows;
+    }
+    const offsets = [];
+    for (let offset = pageSize; offset < total; offset += pageSize) offsets.push(offset);
+    const concurrency = 4;
+    for (let index = 0; index < offsets.length; index += concurrency) {
+      const pages = await Promise.all(offsets.slice(index, index + concurrency)
+        .map((offset) => supabaseRequest(buildPath(pageSize, offset))));
+      pages.forEach((page) => rows.push(...page));
+      if (onProgress) onProgress(rows.length);
+    }
+    return rows;
+  }
+
   async function fetchAllJobs(onProgress) {
     const columns = "id,title,required_skills,preferred_skills,required_certifications,preferred_certifications,created_at";
-    const jobs = [];
-    const pageSize = 200;
-    for (let offset = 0; ; offset += pageSize) {
-      const page = await supabaseRequest(`jobs?select=${columns}&order=id.asc&limit=${pageSize}&offset=${offset}`);
-      jobs.push(...page);
-      if (onProgress) onProgress(jobs.length);
-      if (page.length < pageSize) break;
-    }
-    return jobs;
+    return fetchAllPages(
+      (limit, offset) => `jobs?select=${columns}&order=id.asc&limit=${limit}&offset=${offset}`,
+      500,
+      onProgress
+    );
   }
 
   // 追加・終了の履歴イベントを全件取得する（折れ線グラフの累積計算用）。
   async function fetchAllEvents(onProgress) {
     const columns = "title,required_skills,preferred_skills,required_certifications,preferred_certifications,event_type,event_date";
-    const events = [];
-    const pageSize = 1000;
-    for (let offset = 0; ; offset += pageSize) {
-      const page = await supabaseRequest(`job_lifecycle_events?select=${columns}&order=event_date.asc,id.asc&limit=${pageSize}&offset=${offset}`);
-      events.push(...page);
-      if (onProgress) onProgress(events.length);
-      if (page.length < pageSize) break;
-    }
-    return events;
+    return fetchAllPages(
+      (limit, offset) => `job_lifecycle_events?select=${columns}&order=event_date.asc,id.asc&limit=${limit}&offset=${offset}`,
+      1000,
+      onProgress
+    );
   }
 
   async function loadAndRender() {
