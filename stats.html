@@ -41,7 +41,7 @@
       <div class="page-intro">
         <div>
           <h2>統計・トレンド</h2>
-          <p>職種・スキル・資格ごとに、求められている求人の件数と、月末時点の掲載総数の変化を表示します（新規の追加と募集終了を加味）。各項目をクリックすると、その条件で絞り込んだ求人一覧に移動します。</p>
+          <p>職種・スキル・資格ごとに、求人の件数と割合、その割合が月ごとにどう移り変わるかを表示します（分母は各月末時点の掲載中総数で、新規の追加と募集終了を加味）。各項目をクリックすると、その条件で絞り込んだ求人一覧に移動します。</p>
         </div>
         <a class="ghost-button stats-back" href="index.html">← 求人一覧に戻る</a>
       </div>
@@ -72,9 +72,9 @@
           <div class="panel-head">
             <h2>職種カテゴリ</h2>
           </div>
-          <h3 class="stats-subtitle">カテゴリ別 求人件数</h3>
+          <h3 class="stats-subtitle">カテゴリ別 求人件数（割合つき）</h3>
           <div id="categoryBars" class="chart-box empty">データがありません</div>
-          <h3 class="stats-subtitle">掲載総数の推移（上位5カテゴリ・月末時点）</h3>
+          <h3 class="stats-subtitle">構成比の推移（全カテゴリ・月末時点）</h3>
           <div id="categoryLines" class="chart-box empty">データがありません</div>
           <p id="categoryNote" class="stats-note"></p>
         </section>
@@ -89,9 +89,9 @@
               </select>
             </div>
           </div>
-          <h3 class="stats-subtitle">スキル別 求人件数（上位15）</h3>
+          <h3 class="stats-subtitle">スキル別 求人件数（上位15・割合つき）</h3>
           <div id="skillBars" class="chart-box empty">データがありません</div>
-          <h3 class="stats-subtitle">掲載総数の推移（上位5スキル・月末時点）</h3>
+          <h3 class="stats-subtitle">掲載求人に占める割合の推移（上位5スキル・月末時点）</h3>
           <div id="skillLines" class="chart-box empty">データがありません</div>
         </section>
 
@@ -100,9 +100,9 @@
             <h2>資格</h2>
           </div>
           <p id="certSummary" class="stats-summary">データがありません</p>
-          <h3 class="stats-subtitle">資格別 求人件数（上位15）</h3>
+          <h3 class="stats-subtitle">資格別 求人件数（上位15・割合つき）</h3>
           <div id="certBars" class="chart-box empty">データがありません</div>
-          <h3 class="stats-subtitle">掲載総数の推移（上位5資格・月末時点）</h3>
+          <h3 class="stats-subtitle">掲載求人に占める割合の推移（上位5資格・月末時点）</h3>
           <div id="certLines" class="chart-box empty">データがありません</div>
         </section>
       </div>

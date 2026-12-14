@@ -4,8 +4,10 @@
  * 統計ページ（stats.html）専用スクリプト。
  * 求人を Supabase から全件取得し、職種カテゴリ・スキル・資格の
  * 件数ランキングをブラウザ側で集計して SVG で描く。
- * 折れ線グラフは job_lifecycle_events（追加・終了の履歴）から組み立てる
- * 「各月末時点の掲載中総数（累積）」で、新規と終了を加味した需要の推移を見る。
+ * 推移グラフは job_lifecycle_events（追加・終了の履歴）から組み立てる
+ * 「各月末時点の掲載中総数」を分母にした割合で表示する（件数は総数の増加に
+ * 引っ張られるため）。職種は全カテゴリの構成比を100%積み上げ、スキル・資格は
+ * 掲載求人に占める割合の折れ線で、構成と需要の移り変わりを見る。
  * 集計ロジック（StatsLogic）は DOM に依存しないので Node でも検証できる。
  * 棒グラフの行と折れ線グラフの凡例はクリックでき、その項目の条件を
  * クエリパラメータで渡して求人一覧（index.html）へ移動する。
@@ -251,6 +253,24 @@ const StatsLogic = (() => {
     });
   }
 
+  // 履歴イベント全体から「各月末時点の掲載中総数」の推移を作る（割合表示の分母）。
+  function buildMonthlyTotals(events, months) {
+    const monthIndex = new Map(months.map((month, index) => [month, index]));
+    const delta = new Array(months.length).fill(0);
+    for (const event of events) {
+      const idx = monthIndex.get(monthKeyOf(event.event_date));
+      if (idx === undefined) continue;
+      delta[idx] += event.event_type === "ended" ? -1 : 1;
+    }
+    const totals = [];
+    let running = 0;
+    for (let i = 0; i < months.length; i += 1) {
+      running += delta[i];
+      totals.push(Math.max(0, running));
+    }
+    return totals;
+  }
+
   function aggregateJobs(jobs, { skillAliases, events } = {}) {
     const canonicalSkill = buildSkillCanonicalizer(skillAliases);
     // app.js の compactSkillList と同じ整理：より具体的なスキルがある求人では汎用語を落とす。
@@ -290,12 +310,33 @@ const StatsLogic = (() => {
       certifications.series = buildCumulativeSeries(events, months, (job) => jobCertifications(job), topNames(certifications));
     }
 
+    // 割合表示の分母（月ごと）と、職種の全カテゴリ系列（構成比の積み上げ表示用）。
+    // 履歴がある月は「月末時点の掲載中総数」、無い場合は「その月の登録件数」を分母にする。
+    // 職種は1求人=1カテゴリなので、全カテゴリの割合を積み上げると100%になる。
+    let monthTotals;
+    let categoryAllSeries;
+    if (hasEvents) {
+      monthTotals = buildMonthlyTotals(events, months);
+      categoryAllSeries = buildCumulativeSeries(
+        events, months, categoryOf, categoryDimension.ranking.map((entry) => entry.name));
+    } else {
+      const monthIndex = new Map(months.map((month, index) => [month, index]));
+      monthTotals = new Array(months.length).fill(0);
+      for (const job of jobs) {
+        const idx = monthIndex.get(monthKeyOf(job.created_at));
+        if (idx !== undefined) monthTotals[idx] += 1;
+      }
+      categoryAllSeries = buildDimension(jobs, months, categoryOf, categoryDimension.ranking.length).series;
+    }
+    categoryDimension.allSeries = categoryAllSeries;
+
     const withCertification = jobs.filter((job) => jobCertifications(job).length > 0).length;
     const withRequiredCertification = jobs.filter((job) => splitCertifications(job.required_certifications).length > 0).length;
 
     return {
       total: jobs.length,
       months,
+      monthTotals,
       categories: categoryDimension,
       skills: { required: requiredSkills, preferred: preferredSkills },
       certifications,
@@ -319,6 +360,7 @@ const StatsLogic = (() => {
     jobCertifications,
     monthKeyOf,
     buildMonthRange,
+    buildMonthlyTotals,
     aggregateJobs
   };
 })();
@@ -333,6 +375,10 @@ if (typeof document !== "undefined") {
   const rootStyle = getComputedStyle(document.documentElement);
   const themeColor = (name, fallback) => rootStyle.getPropertyValue(name).trim() || fallback;
   const SERIES_COLORS = [themeColor("--accent", "#25d6a2"), themeColor("--accent-blue", "#51a7ff"), themeColor("--warn", "#ffd18a"), "#ff8fa3", "#b79cff"];
+  // 構成比の積み上げ表示はカテゴリ数が多いので、パレット色の後ろに識別しやすい色を足す。
+  const STACK_COLORS = [...SERIES_COLORS,
+    "#4ecdc4", "#f6bd60", "#84a98c", "#e07a5f", "#81b29a", "#f2cc8f", "#577590",
+    "#90be6d", "#ef6f6c", "#277da1", "#9b5de5", "#00bbf9", "#c77dff", "#6a994e"];
   const BAR_COLORS = { category: SERIES_COLORS[0], skill: SERIES_COLORS[1], certification: SERIES_COLORS[2] };
   const state = { supabase: null, stats: null };
 
@@ -462,7 +508,7 @@ if (typeof document !== "undefined") {
       events
     });
     renderAll();
-    setStatus(`集計完了：全${state.stats.total}件（折れ線は各月末時点の掲載中総数・追加と終了を加味）`);
+    setStatus(`集計完了：全${state.stats.total}件（推移は割合表示・分母は各月末時点の掲載中総数）`);
   }
 
   function showError(error) {
@@ -507,7 +553,7 @@ if (typeof document !== "undefined") {
     els.skillKinds.textContent = stats.skills.required.ranking.length.toLocaleString("ja-JP");
 
     renderBarChart(els.categoryBars, stats.categories.ranking, BAR_COLORS.category, stats.total, selectCategory);
-    renderLineChart(els.categoryLines, stats.months, stats.categories.series, selectCategory);
+    renderStackedAreaChart(els.categoryLines, stats.months, stats.categories.allSeries, stats.monthTotals, selectCategory);
     els.categoryNote.textContent = stats.categories.ranking.length
       ? `職種はタイトルのキーワードで ${StatsLogic.JOB_CATEGORY_RULES.length} カテゴリに丸めています（全${stats.categories.ranking.length}区分・その他を含む）。`
       : "";
@@ -518,7 +564,7 @@ if (typeof document !== "undefined") {
       ? `資格指定あり求人は ${coverage.withCertification} 件（全体の ${Math.round(coverage.ratio * 100)}%）、うち必須指定は ${coverage.withRequiredCertification} 件です。`
       : "データがありません";
     renderBarChart(els.certBars, stats.certifications.ranking.slice(0, 15), BAR_COLORS.certification, stats.total, selectCertification);
-    renderLineChart(els.certLines, stats.months, stats.certifications.series, selectCertification);
+    renderLineChart(els.certLines, stats.months, stats.certifications.series, selectCertification, { percentTotals: stats.monthTotals });
   }
 
   function renderSkills() {
@@ -526,7 +572,7 @@ if (typeof document !== "undefined") {
     const type = els.skillType.value === "preferred" ? "preferred" : "required";
     const dimension = state.stats.skills[type];
     renderBarChart(els.skillBars, dimension.ranking.slice(0, 15), BAR_COLORS.skill, state.stats.total, selectSkill);
-    renderLineChart(els.skillLines, state.stats.months, dimension.series, selectSkill);
+    renderLineChart(els.skillLines, state.stats.months, dimension.series, selectSkill, { percentTotals: state.stats.monthTotals });
   }
 
   // 統計の項目クリックで、その条件を適用した求人一覧（index.html）へ移動する。
@@ -566,7 +612,7 @@ if (typeof document !== "undefined") {
     container.classList.remove("empty");
     const width = 760;
     const labelWidth = 200;
-    const valueWidth = 92;
+    const valueWidth = 132;
     const rowHeight = 30;
     const barHeight = 17;
     const height = items.length * rowHeight + 6;
@@ -588,7 +634,7 @@ if (typeof document !== "undefined") {
           ${hitArea}
           <text class="chart-label" x="${labelWidth - 10}" y="${y + barHeight - 4}" text-anchor="end">${escapeXml(truncateLabel(item.name))}</text>
           <rect class="chart-bar" x="${labelWidth}" y="${y}" width="${barWidth}" height="${barHeight}" rx="4" fill="${color}" opacity="${index === 0 ? 1 : 0.82}"></rect>
-          <text class="chart-value" x="${labelWidth + barWidth + 8}" y="${y + barHeight - 4}">${item.count}件</text>
+          <text class="chart-value" x="${labelWidth + barWidth + 8}" y="${y + barHeight - 4}">${item.count.toLocaleString("ja-JP")}件（${pct}%）</text>
         </g>`;
     }).join("");
     container.innerHTML = `<svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="件数ランキング">${rows}</svg>`;
@@ -606,11 +652,24 @@ if (typeof document !== "undefined") {
     }
   }
 
-  // 折れ線グラフ（月別推移）。系列ごとに色分けし、各点に件数ラベルを付ける。
+  // 割合の表示形式（10%以上は整数、未満は小数1桁）。
+  function formatPct(value) {
+    return value >= 10 ? `${Math.round(value)}%` : `${Math.round(value * 10) / 10}%`;
+  }
+
+  // 折れ線グラフ（月別推移）。系列ごとに色分けし、各点にラベルを付ける。
+  // options.percentTotals を渡すと、件数を「その月の掲載中総数に対する割合（%）」に変換して描く。
   // onSelect があれば凡例をクリック可能にし、その項目の求人一覧へ移動する。
-  function renderLineChart(container, months, series, onSelect) {
+  function renderLineChart(container, months, series, onSelect, options = {}) {
     container.innerHTML = "";
-    const visible = series.filter((item) => item.values.some((value) => value > 0));
+    const totals = options.percentTotals || null;
+    const plotSeries = totals
+      ? series.map((item) => ({
+          name: item.name,
+          values: item.values.map((value, index) => (totals[index] ? (value / totals[index]) * 100 : 0))
+        }))
+      : series;
+    const visible = plotSeries.filter((item) => item.values.some((value) => value > 0));
     if (!months.length || !visible.length) {
       container.classList.add("empty");
       container.textContent = "データがありません";
@@ -651,7 +710,7 @@ if (typeof document !== "undefined") {
     const plotWidth = width - padding.left - padding.right;
     const plotHeight = height - padding.top - padding.bottom;
     const rawMax = Math.max(...visible.flatMap((item) => item.values), 1);
-    const yMax = niceCeil(rawMax);
+    const yMax = totals ? Math.min(100, niceCeil(rawMax)) : niceCeil(rawMax);
     const xFor = (index) => months.length === 1
       ? padding.left + plotWidth / 2
       : padding.left + (index / (months.length - 1)) * plotWidth;
@@ -663,7 +722,7 @@ if (typeof document !== "undefined") {
       const value = (yMax / gridSteps) * step;
       const y = yFor(value);
       grid += `<line x1="${padding.left}" y1="${y}" x2="${width - padding.right}" y2="${y}" class="chart-grid"></line>`;
-      grid += `<text class="chart-axis" x="${padding.left - 8}" y="${y + 4}" text-anchor="end">${Math.round(value)}</text>`;
+      grid += `<text class="chart-axis" x="${padding.left - 8}" y="${y + 4}" text-anchor="end">${totals ? formatPct(value) : Math.round(value)}</text>`;
     }
     const xLabels = months.map((month, index) => {
       if (months.length > 8 && index % Math.ceil(months.length / 8) !== 0) return "";
@@ -676,12 +735,103 @@ if (typeof document !== "undefined") {
       const path = points.map(([x, y], index) => `${index === 0 ? "M" : "L"}${x},${y}`).join(" ");
       const dots = points.map(([x, y, value]) => `
         <circle cx="${x}" cy="${y}" r="3.5" fill="${color}"></circle>
-        <text class="chart-point-value" x="${x}" y="${y - 8}" text-anchor="middle" fill="${color}">${value}</text>`).join("");
+        <text class="chart-point-value" x="${x}" y="${y - 8}" text-anchor="middle" fill="${color}">${totals ? formatPct(value) : value}</text>`).join("");
       return `${months.length > 1 ? `<path d="${path}" fill="none" stroke="${color}" stroke-width="2"></path>` : ""}${dots}`;
     }).join("");
 
     const svg = document.createElement("div");
     svg.innerHTML = `<svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="月別推移">${grid}${xLabels}${lines}</svg>`;
+    container.appendChild(svg);
+  }
+
+  // 100%積み上げ面グラフ（構成比の時間遷移）。series は件数系列、totals は月ごとの分母。
+  // 各月の割合が合計100%になる前提の系列（職種カテゴリ）専用。
+  // 凡例には最新の割合を付け、onSelect があればクリックでその項目の求人一覧へ移動する。
+  function renderStackedAreaChart(container, months, series, totals, onSelect) {
+    container.innerHTML = "";
+    const visible = series.filter((item) => item.values.some((value) => value > 0));
+    if (!months.length || !visible.length || !totals.some((total) => total > 0)) {
+      container.classList.add("empty");
+      container.textContent = "データがありません";
+      return;
+    }
+    container.classList.remove("empty");
+
+    const shares = visible.map((item) => ({
+      name: item.name,
+      values: item.values.map((value, index) => (totals[index] ? (value / totals[index]) * 100 : 0))
+    }));
+    let lastIdx = months.length - 1;
+    while (lastIdx > 0 && !totals[lastIdx]) lastIdx -= 1;
+
+    const legend = document.createElement("div");
+    legend.className = "chart-legend";
+    shares.forEach((item, index) => {
+      const chip = document.createElement("span");
+      chip.className = `legend-item${onSelect ? " is-clickable" : ""}`;
+      const swatch = document.createElement("i");
+      swatch.style.background = STACK_COLORS[index % STACK_COLORS.length];
+      const label = document.createElement("span");
+      label.textContent = `${item.name} ${formatPct(item.values[lastIdx])}`;
+      chip.append(swatch, label);
+      if (onSelect) {
+        chip.title = `${item.name}の求人一覧を見る`;
+        chip.tabIndex = 0;
+        chip.setAttribute("role", "link");
+        const activate = () => onSelect(item.name);
+        chip.addEventListener("click", activate);
+        chip.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            activate();
+          }
+        });
+      }
+      legend.appendChild(chip);
+    });
+    container.appendChild(legend);
+
+    const width = 760;
+    const height = 264;
+    const padding = { left: 46, right: 16, top: 22, bottom: 32 };
+    const plotWidth = width - padding.left - padding.right;
+    const plotHeight = height - padding.top - padding.bottom;
+    // 月が1つだけのときは帯として描けるよう同じ値を2点に広げる。
+    const xs = months.length === 1
+      ? [padding.left + plotWidth / 2 - 60, padding.left + plotWidth / 2 + 60]
+      : months.map((_, index) => padding.left + (index / (months.length - 1)) * plotWidth);
+    const expand = (values) => (months.length === 1 ? [values[0], values[0]] : values);
+    const yFor = (value) => padding.top + plotHeight - (value / 100) * plotHeight;
+
+    let grid = "";
+    for (let step = 0; step <= 4; step += 1) {
+      const value = step * 25;
+      const y = yFor(value);
+      grid += `<line x1="${padding.left}" y1="${y}" x2="${width - padding.right}" y2="${y}" class="chart-grid"></line>`;
+      grid += `<text class="chart-axis" x="${padding.left - 8}" y="${y + 4}" text-anchor="end">${formatPct(value)}</text>`;
+    }
+    const xLabels = months.map((month, index) => {
+      if (months.length > 8 && index % Math.ceil(months.length / 8) !== 0) return "";
+      const x = months.length === 1 ? xs[0] + 60 : xs[index];
+      return `<text class="chart-axis" x="${x}" y="${height - 8}" text-anchor="middle">${formatMonth(month)}</text>`;
+    }).join("");
+
+    const cumulative = new Array(months.length).fill(0);
+    const areas = shares.map((item, seriesIndex) => {
+      const color = STACK_COLORS[seriesIndex % STACK_COLORS.length];
+      const top = expand(item.values.map((value, index) => cumulative[index] + value));
+      const bottom = expand([...cumulative]);
+      item.values.forEach((value, index) => { cumulative[index] += value; });
+      const topPath = top.map((value, index) => `${index === 0 ? "M" : "L"}${xs[index]},${yFor(value)}`).join(" ");
+      const bottomPath = bottom.map((_, i) => {
+        const idx = bottom.length - 1 - i;
+        return `L${xs[idx]},${yFor(bottom[idx])}`;
+      }).join(" ");
+      return `<path d="${topPath} ${bottomPath} Z" fill="${color}" fill-opacity="0.88"><title>${escapeXml(item.name)}：${formatMonth(months[lastIdx])}時点 ${formatPct(item.values[lastIdx])}</title></path>`;
+    }).join("");
+
+    const svg = document.createElement("div");
+    svg.innerHTML = `<svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="構成比の推移">${grid}${xLabels}${areas}</svg>`;
     container.appendChild(svg);
   }
 
