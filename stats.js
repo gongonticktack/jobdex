@@ -5,11 +5,13 @@
  * 求人を Supabase から全件取得し、職種カテゴリ・スキル・資格の
  * 件数ランキングをブラウザ側で集計して SVG で描く。
  * 推移グラフは job_lifecycle_events（追加・終了の履歴）から組み立てる
- * 「各月末時点の掲載中総数」を分母にした割合で表示する（件数は総数の増加に
- * 引っ張られるため）。職種は全カテゴリの構成比を100%積み上げ、スキル・資格は
- * 掲載求人に占める割合の折れ線で、構成と需要の移り変わりを見る。
+ * 「各月末時点の掲載中」の値をもとに、職種・スキル・資格とも構成比を
+ * 100%積み上げで表示する（件数は総数の増加に引っ張られるため）。
+ * 職種は1求人=1カテゴリなので分母は掲載中総数。スキル・資格は1求人が
+ * 複数項目を持つため、分母はその月の項目出現総数とし、上位10項目＋その他で
+ * 100%になるよう積み上げる。
  * 集計ロジック（StatsLogic）は DOM に依存しないので Node でも検証できる。
- * 棒グラフの行と折れ線グラフの凡例はクリックでき、その項目の条件を
+ * 棒グラフの行と推移グラフの凡例はクリックでき、その項目の条件を
  * クエリパラメータで渡して求人一覧（index.html）へ移動する。
  */
 
@@ -282,7 +284,7 @@ const StatsLogic = (() => {
       compactSkills([...new Set(parseSkillList(job[field]).map(canonicalSkill).filter(Boolean))]);
     const categoryOf = (job) => [categorizeTitle(job.title)];
 
-    // 折れ線の月軸は履歴イベントの期間（無ければ求人の登録日）で決める。
+    // 推移グラフの月軸は履歴イベントの期間（無ければ求人の登録日）で決める。
     const hasEvents = Array.isArray(events) && events.length > 0;
     const months = hasEvents
       ? monthRangeFromKeys([
@@ -300,7 +302,7 @@ const StatsLogic = (() => {
     const preferredSkills = buildDimension(jobs, months, skillSetOf("preferred_skills"), 5);
     const certifications = buildDimension(jobs, months, (job) => jobCertifications(job), 5);
 
-    // 履歴がある場合、折れ線は「その月に登録された件数」ではなく
+    // 履歴がある場合、推移は「その月に登録された件数」ではなく
     // 「各月末時点で掲載中だった総数（追加−終了の累積）」に差し替える。
     if (hasEvents) {
       const topNames = (dimension) => dimension.series.map((s) => s.name);
@@ -329,6 +331,19 @@ const StatsLogic = (() => {
       categoryAllSeries = buildDimension(jobs, months, categoryOf, categoryDimension.ranking.length).series;
     }
     categoryDimension.allSeries = categoryAllSeries;
+
+    // スキル・資格も職種と同じ構成比表示にするため、全項目の系列を用意する
+    // （順序はランキング順＝件数の多い順）。
+    const allNames = (dimension) => dimension.ranking.map((entry) => entry.name);
+    if (hasEvents) {
+      requiredSkills.allSeries = buildCumulativeSeries(events, months, skillSetOf("required_skills"), allNames(requiredSkills));
+      preferredSkills.allSeries = buildCumulativeSeries(events, months, skillSetOf("preferred_skills"), allNames(preferredSkills));
+      certifications.allSeries = buildCumulativeSeries(events, months, (job) => jobCertifications(job), allNames(certifications));
+    } else {
+      requiredSkills.allSeries = buildDimension(jobs, months, skillSetOf("required_skills"), requiredSkills.ranking.length).series;
+      preferredSkills.allSeries = buildDimension(jobs, months, skillSetOf("preferred_skills"), preferredSkills.ranking.length).series;
+      certifications.allSeries = buildDimension(jobs, months, (job) => jobCertifications(job), certifications.ranking.length).series;
+    }
 
     const withCertification = jobs.filter((job) => jobCertifications(job).length > 0).length;
     const withRequiredCertification = jobs.filter((job) => splitCertifications(job.required_certifications).length > 0).length;
@@ -483,7 +498,7 @@ if (typeof document !== "undefined") {
     );
   }
 
-  // 追加・終了の履歴イベントを全件取得する（折れ線グラフの累積計算用）。
+  // 追加・終了の履歴イベントを全件取得する（推移グラフの累積計算用）。
   async function fetchAllEvents(onProgress) {
     const columns = "title,required_skills,preferred_skills,required_certifications,preferred_certifications,event_type,event_date";
     return fetchAllPages(
@@ -508,7 +523,7 @@ if (typeof document !== "undefined") {
       events
     });
     renderAll();
-    setStatus(`集計完了：全${state.stats.total}件（推移は割合表示・分母は各月末時点の掲載中総数）`);
+    setStatus(`集計完了：全${state.stats.total}件（推移は構成比の100%積み上げ表示）`);
   }
 
   function showError(error) {
@@ -564,7 +579,7 @@ if (typeof document !== "undefined") {
       ? `資格指定あり求人は ${coverage.withCertification} 件（全体の ${Math.round(coverage.ratio * 100)}%）、うち必須指定は ${coverage.withRequiredCertification} 件です。`
       : "データがありません";
     renderBarChart(els.certBars, stats.certifications.ranking.slice(0, 15), BAR_COLORS.certification, stats.total, selectCertification);
-    renderLineChart(els.certLines, stats.months, stats.certifications.series, selectCertification, { percentTotals: stats.monthTotals });
+    renderCompositionChart(els.certLines, stats.certifications, selectCertification);
   }
 
   function renderSkills() {
@@ -572,7 +587,7 @@ if (typeof document !== "undefined") {
     const type = els.skillType.value === "preferred" ? "preferred" : "required";
     const dimension = state.stats.skills[type];
     renderBarChart(els.skillBars, dimension.ranking.slice(0, 15), BAR_COLORS.skill, state.stats.total, selectSkill);
-    renderLineChart(els.skillLines, state.stats.months, dimension.series, selectSkill, { percentTotals: state.stats.monthTotals });
+    renderCompositionChart(els.skillLines, dimension, selectSkill);
   }
 
   // 統計の項目クリックで、その条件を適用した求人一覧（index.html）へ移動する。
@@ -657,91 +672,29 @@ if (typeof document !== "undefined") {
     return value >= 10 ? `${Math.round(value)}%` : `${Math.round(value * 10) / 10}%`;
   }
 
-  // 折れ線グラフ（月別推移）。系列ごとに色分けし、各点にラベルを付ける。
-  // options.percentTotals を渡すと、件数を「その月の掲載中総数に対する割合（%）」に変換して描く。
-  // onSelect があれば凡例をクリック可能にし、その項目の求人一覧へ移動する。
-  function renderLineChart(container, months, series, onSelect, options = {}) {
-    container.innerHTML = "";
-    const totals = options.percentTotals || null;
-    const plotSeries = totals
-      ? series.map((item) => ({
-          name: item.name,
-          values: item.values.map((value, index) => (totals[index] ? (value / totals[index]) * 100 : 0))
-        }))
-      : series;
-    const visible = plotSeries.filter((item) => item.values.some((value) => value > 0));
-    if (!months.length || !visible.length) {
-      container.classList.add("empty");
-      container.textContent = "データがありません";
-      return;
+  // 構成比グラフ（職種と同じ100%積み上げ面グラフ）でスキル・資格の推移を描く。
+  // 全項目の系列から上位 COMPOSITION_TOP_N 項目を取り、残りを「その他」に
+  // まとめる。分母はその月の項目出現総数（全系列の合計）で、積み上げが
+  // 100%になる。「その他」は絞り込み対象ではないのでクリックしても移動しない。
+  const COMPOSITION_TOP_N = 10;
+  function renderCompositionChart(container, dimension, onSelect) {
+    const allSeries = dimension.allSeries || dimension.series;
+    const totals = allSeries.reduce(
+      (acc, item) => item.values.map((value, index) => (acc[index] || 0) + value),
+      []);
+    const top = allSeries.slice(0, COMPOSITION_TOP_N);
+    const rest = allSeries.slice(COMPOSITION_TOP_N);
+    const series = top.map((item) => ({ name: item.name, values: [...item.values] }));
+    if (rest.length) {
+      series.push({
+        name: "その他",
+        values: totals.map((total, index) => total - top.reduce((sum, item) => sum + item.values[index], 0))
+      });
     }
-    container.classList.remove("empty");
-
-    const legend = document.createElement("div");
-    legend.className = "chart-legend";
-    visible.forEach((item, index) => {
-      const chip = document.createElement("span");
-      chip.className = `legend-item${onSelect ? " is-clickable" : ""}`;
-      const swatch = document.createElement("i");
-      swatch.style.background = SERIES_COLORS[index % SERIES_COLORS.length];
-      const label = document.createElement("span");
-      label.textContent = item.name;
-      chip.append(swatch, label);
-      if (onSelect) {
-        chip.title = `${item.name}の求人一覧を見る`;
-        chip.tabIndex = 0;
-        chip.setAttribute("role", "link");
-        const activate = () => onSelect(item.name);
-        chip.addEventListener("click", activate);
-        chip.addEventListener("keydown", (event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            activate();
-          }
-        });
-      }
-      legend.appendChild(chip);
-    });
-    container.appendChild(legend);
-
-    const width = 760;
-    const height = 264;
-    const padding = { left: 46, right: 16, top: 22, bottom: 32 };
-    const plotWidth = width - padding.left - padding.right;
-    const plotHeight = height - padding.top - padding.bottom;
-    const rawMax = Math.max(...visible.flatMap((item) => item.values), 1);
-    const yMax = totals ? Math.min(100, niceCeil(rawMax)) : niceCeil(rawMax);
-    const xFor = (index) => months.length === 1
-      ? padding.left + plotWidth / 2
-      : padding.left + (index / (months.length - 1)) * plotWidth;
-    const yFor = (value) => padding.top + plotHeight - (value / yMax) * plotHeight;
-
-    const gridSteps = 4;
-    let grid = "";
-    for (let step = 0; step <= gridSteps; step += 1) {
-      const value = (yMax / gridSteps) * step;
-      const y = yFor(value);
-      grid += `<line x1="${padding.left}" y1="${y}" x2="${width - padding.right}" y2="${y}" class="chart-grid"></line>`;
-      grid += `<text class="chart-axis" x="${padding.left - 8}" y="${y + 4}" text-anchor="end">${totals ? formatPct(value) : Math.round(value)}</text>`;
-    }
-    const xLabels = months.map((month, index) => {
-      if (months.length > 8 && index % Math.ceil(months.length / 8) !== 0) return "";
-      return `<text class="chart-axis" x="${xFor(index)}" y="${height - 8}" text-anchor="middle">${formatMonth(month)}</text>`;
-    }).join("");
-
-    const lines = visible.map((item, seriesIndex) => {
-      const color = SERIES_COLORS[seriesIndex % SERIES_COLORS.length];
-      const points = item.values.map((value, index) => [xFor(index), yFor(value), value]);
-      const path = points.map(([x, y], index) => `${index === 0 ? "M" : "L"}${x},${y}`).join(" ");
-      const dots = points.map(([x, y, value]) => `
-        <circle cx="${x}" cy="${y}" r="3.5" fill="${color}"></circle>
-        <text class="chart-point-value" x="${x}" y="${y - 8}" text-anchor="middle" fill="${color}">${totals ? formatPct(value) : value}</text>`).join("");
-      return `${months.length > 1 ? `<path d="${path}" fill="none" stroke="${color}" stroke-width="2"></path>` : ""}${dots}`;
-    }).join("");
-
-    const svg = document.createElement("div");
-    svg.innerHTML = `<svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="月別推移">${grid}${xLabels}${lines}</svg>`;
-    container.appendChild(svg);
+    const select = onSelect
+      ? (name) => { if (name !== "その他") onSelect(name); }
+      : null;
+    renderStackedAreaChart(container, state.stats.months, series, totals, select);
   }
 
   // 100%積み上げ面グラフ（構成比の時間遷移）。series は件数系列、totals は月ごとの分母。
