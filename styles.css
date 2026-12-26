@@ -2549,9 +2549,7 @@ a.tab {
     padding: 7px 5px;
   }
 
-  .stats-table th:first-child,
-  .stats-table td:first-child {
-    white-space: normal;
-    word-break: break-all;
+  .stats-table {
+    min-width: 520px;
   }
 }
