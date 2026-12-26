@@ -2372,6 +2372,40 @@ const compiledJobCategoryRules = JOB_CATEGORY_RULES.map((rule) => ({
   regexes: rule.patterns.map((pattern) => new RegExp(pattern, "i"))
 }));
 
+
+// FDE（Forward Deployed Engineer）判定。職種名だけでなく仕事内容で判定する。
+// 基準の詳細は docs/fde-classification.md。app.js 側と同一内容を保つこと。
+// 1) 職種名・本文に FDE / Forward Deployed / Deployed Engineer / Customer Engineer
+// 2) タイトルにAI等の技術（生成AI・LLM・RAG・機械学習・画像認識・AI活用等）があり、
+//    本文に顧客・現場への組み込み表現（顧客伴走・導入支援・現場実装等）がある
+// 3) 本文にAI等の技術と、組み込み表現が2つ以上ある
+// 研究開発・研究職は、明示的なFDE表記がない限り対象外（現場組み込みではなく研究のため）。
+const FDE_CATEGORY = "FDE";
+const FDE_EXPLICIT = /forward\s*deployed|foward\s*deployed|\bFDE\b|deployed engineer|customer engineer/i;
+const FDE_TECH = /生成AI|LLM|RAG|機械学習|画像認識|AI活用|AI導入|AIソリューション|AIエージェント|AI Agent|データ活用|デジタルツイン|工場AI|検査自動化|AI・データ|Data & AI|データ＆AI/i;
+const FDE_DEPLOY_PATTERNS = [
+  "顧客伴走", "伴走支援", "伴走型", "現場に入", "顧客先", "お客様先", "クライアント先",
+  "導入支援", "実装支援", "定着支援", "活用定着", "PoC.{0,12}(本番|実装|導入)",
+  "ユースケース.{0,8}(創出|策定|設計)", "業務課題.{0,15}(解決|AI|実装)", "課題ヒアリング",
+  "現場課題", "業務プロセス.{0,15}(組み込|実装|自動化)", "業務に組み込", "現場実装",
+  "顧客業務", "お客様の業務", "クライアントの業務", "顧客適用", "社会実装"
+].map((pattern) => new RegExp(pattern, "i"));
+const FDE_RESEARCH_TITLE = /研究開発|研究者|研究職|リサーチャー/;
+
+function isFdeJob(job) {
+  const title = String(job?.title || "").normalize("NFKC");
+  const text = [title, job?.description, job?.appeal_points, job?.appealPoints]
+    .map((value) => String(value || "").normalize("NFKC")).join(" ");
+  if (FDE_EXPLICIT.test(text)) return true;
+  if (FDE_RESEARCH_TITLE.test(title)) return false;
+  const deployHits = FDE_DEPLOY_PATTERNS.filter((regex) => regex.test(text)).length;
+  if (FDE_TECH.test(title) && deployHits >= 1) return true;
+  return FDE_TECH.test(text) && deployHits >= 2;
+}
+
+function categorizeJob(job) {
+  return isFdeJob(job) ? FDE_CATEGORY : categorizeTitle(job?.title);
+}
 function categorizeJobTitle(title) {
   const text = String(title || "").normalize("NFKC");
   for (const rule of compiledJobCategoryRules) {
@@ -2382,7 +2416,7 @@ function categorizeJobTitle(title) {
 
 function filterJobsByFacet(jobs, filter) {
   if (filter.type === "category") {
-    return jobs.filter((job) => categorizeJobTitle(job.title) === filter.name);
+    return jobs.filter((job) => categorizeJob(job) === filter.name);
   }
 
   if (filter.type === "certification") {

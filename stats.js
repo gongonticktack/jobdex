@@ -42,6 +42,41 @@ const StatsLogic = (() => {
     regexes: rule.patterns.map((pattern) => new RegExp(pattern, "i"))
   }));
 
+
+  // FDE（Forward Deployed Engineer）判定。職種名だけでなく仕事内容で判定する。
+  // 基準の詳細は docs/fde-classification.md。app.js 側と同一内容を保つこと。
+  // 1) 職種名・本文に FDE / Forward Deployed / Deployed Engineer / Customer Engineer
+  // 2) タイトルにAI等の技術（生成AI・LLM・RAG・機械学習・画像認識・AI活用等）があり、
+  //    本文に顧客・現場への組み込み表現（顧客伴走・導入支援・現場実装等）がある
+  // 3) 本文にAI等の技術と、組み込み表現が2つ以上ある
+  // 研究開発・研究職は、明示的なFDE表記がない限り対象外（現場組み込みではなく研究のため）。
+  const FDE_CATEGORY = "FDE";
+  const FDE_EXPLICIT = /forward\s*deployed|foward\s*deployed|\bFDE\b|deployed engineer|customer engineer/i;
+  const FDE_TECH = /生成AI|LLM|RAG|機械学習|画像認識|AI活用|AI導入|AIソリューション|AIエージェント|AI Agent|データ活用|デジタルツイン|工場AI|検査自動化|AI・データ|Data & AI|データ＆AI/i;
+  const FDE_DEPLOY_PATTERNS = [
+    "顧客伴走", "伴走支援", "伴走型", "現場に入", "顧客先", "お客様先", "クライアント先",
+    "導入支援", "実装支援", "定着支援", "活用定着", "PoC.{0,12}(本番|実装|導入)",
+    "ユースケース.{0,8}(創出|策定|設計)", "業務課題.{0,15}(解決|AI|実装)", "課題ヒアリング",
+    "現場課題", "業務プロセス.{0,15}(組み込|実装|自動化)", "業務に組み込", "現場実装",
+    "顧客業務", "お客様の業務", "クライアントの業務", "顧客適用", "社会実装"
+  ].map((pattern) => new RegExp(pattern, "i"));
+  const FDE_RESEARCH_TITLE = /研究開発|研究者|研究職|リサーチャー/;
+
+  function isFdeJob(job) {
+    const title = String(job?.title || "").normalize("NFKC");
+    const text = [title, job?.description, job?.appeal_points, job?.appealPoints]
+      .map((value) => String(value || "").normalize("NFKC")).join(" ");
+    if (FDE_EXPLICIT.test(text)) return true;
+    if (FDE_RESEARCH_TITLE.test(title)) return false;
+    const deployHits = FDE_DEPLOY_PATTERNS.filter((regex) => regex.test(text)).length;
+    if (FDE_TECH.test(title) && deployHits >= 1) return true;
+    return FDE_TECH.test(text) && deployHits >= 2;
+  }
+
+  function categorizeJob(job) {
+    return isFdeJob(job) ? FDE_CATEGORY : categorizeTitle(job?.title);
+  }
+
   function categorizeTitle(title) {
     const text = String(title || "").normalize("NFKC");
     for (const rule of compiledRules) {
@@ -282,7 +317,9 @@ const StatsLogic = (() => {
       && !(skill === "AI" && skills.some((name) => ["機械学習", "生成AI"].includes(name))));
     const skillSetOf = (field) => (job) =>
       compactSkills([...new Set(parseSkillList(job[field]).map(canonicalSkill).filter(Boolean))]);
-    const categoryOf = (job) => [categorizeTitle(job.title)];
+    const jobById = new Map(jobs.map((job) => [job.id, job]));
+    // 履歴イベントは仕事内容を持たないため、現存する求人は job_id で本文を引いて判定する。
+    const categoryOf = (job) => [categorizeJob(jobById.get(job.job_id) || job)];
 
     // 推移グラフの月軸は履歴イベントの期間（無ければ求人の登録日）で決める。
     const hasEvents = Array.isArray(events) && events.length > 0;
@@ -345,6 +382,35 @@ const StatsLogic = (() => {
       certifications.allSeries = buildDimension(jobs, months, (job) => jobCertifications(job), certifications.ranking.length).series;
     }
 
+    // 職種ごとの提示年収レンジ（下限・上限それぞれの中央値と、中央値平均）。
+    // 年収は求人データの annual_income_min/max をそのまま集計する。
+    const median = (values) => {
+      if (!values.length) return null;
+      const sorted = [...values].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+    };
+    const incomeByCategory = new Map();
+    for (const job of jobs) {
+      const name = categorizeJob(job);
+      if (!incomeByCategory.has(name)) incomeByCategory.set(name, { mins: [], maxs: [], mids: [] });
+      const entry = incomeByCategory.get(name);
+      const min = Number.isFinite(job.annual_income_min) ? job.annual_income_min : null;
+      const max = Number.isFinite(job.annual_income_max) ? job.annual_income_max : null;
+      if (min !== null) entry.mins.push(min);
+      if (max !== null) entry.maxs.push(max);
+      if (min !== null || max !== null) entry.mids.push(((min ?? max) + (max ?? min)) / 2);
+    }
+    for (const entry of categoryDimension.ranking) {
+      const income = incomeByCategory.get(entry.name);
+      entry.income = income && income.mids.length ? {
+        count: income.mids.length,
+        minMedian: median(income.mins),
+        maxMedian: median(income.maxs),
+        average: Math.round(income.mids.reduce((sum, v) => sum + v, 0) / income.mids.length)
+      } : null;
+    }
+
     const withCertification = jobs.filter((job) => jobCertifications(job).length > 0).length;
     const withRequiredCertification = jobs.filter((job) => splitCertifications(job.required_certifications).length > 0).length;
 
@@ -366,6 +432,9 @@ const StatsLogic = (() => {
   return {
     JOB_CATEGORY_RULES,
     OTHER_CATEGORY,
+    FDE_CATEGORY,
+    isFdeJob,
+    categorizeJob,
     categorizeTitle,
     normalizeSkillName,
     buildSkillCanonicalizer,
@@ -406,6 +475,7 @@ if (typeof document !== "undefined") {
     categoryBars: document.querySelector("#categoryBars"),
     categoryLines: document.querySelector("#categoryLines"),
     categoryNote: document.querySelector("#categoryNote"),
+    categoryIncome: document.querySelector("#categoryIncome"),
     skillType: document.querySelector("#skillTypeSelect"),
     skillBars: document.querySelector("#skillBars"),
     skillLines: document.querySelector("#skillLines"),
@@ -490,7 +560,7 @@ if (typeof document !== "undefined") {
   }
 
   async function fetchAllJobs(onProgress) {
-    const columns = "id,title,required_skills,preferred_skills,required_certifications,preferred_certifications,created_at";
+    const columns = "id,title,description,appeal_points,annual_income_min,annual_income_max,required_skills,preferred_skills,required_certifications,preferred_certifications,created_at";
     return fetchAllPages(
       (limit, offset) => `jobs?select=${columns}&order=id.asc&limit=${limit}&offset=${offset}`,
       500,
@@ -500,7 +570,7 @@ if (typeof document !== "undefined") {
 
   // 追加・終了の履歴イベントを全件取得する（推移グラフの累積計算用）。
   async function fetchAllEvents(onProgress) {
-    const columns = "title,required_skills,preferred_skills,required_certifications,preferred_certifications,event_type,event_date";
+    const columns = "job_id,title,required_skills,preferred_skills,required_certifications,preferred_certifications,event_type,event_date";
     return fetchAllPages(
       (limit, offset) => `job_lifecycle_events?select=${columns}&order=event_date.asc,id.asc&limit=${limit}&offset=${offset}`,
       1000,
@@ -570,8 +640,9 @@ if (typeof document !== "undefined") {
     renderBarChart(els.categoryBars, stats.categories.ranking, BAR_COLORS.category, stats.total, selectCategory);
     renderStackedAreaChart(els.categoryLines, stats.months, stats.categories.allSeries, stats.monthTotals, selectCategory);
     els.categoryNote.textContent = stats.categories.ranking.length
-      ? `職種はタイトルのキーワードで ${StatsLogic.JOB_CATEGORY_RULES.length} カテゴリに丸めています（全${stats.categories.ranking.length}区分・その他を含む）。`
+      ? `FDEは職種名と仕事内容（AI等を顧客・現場の業務へ組み込むか）で判定し、他はタイトルのキーワードで ${StatsLogic.JOB_CATEGORY_RULES.length} カテゴリに丸めています（全${stats.categories.ranking.length}区分・その他を含む）。`
       : "";
+    renderCategoryIncome(stats);
 
     renderSkills();
 
@@ -580,6 +651,34 @@ if (typeof document !== "undefined") {
       : "データがありません";
     renderBarChart(els.certBars, stats.certifications.ranking.slice(0, 15), BAR_COLORS.certification, stats.total, selectCertification);
     renderCompositionChart(els.certLines, stats.certifications, selectCertification);
+  }
+
+  // 職種ごとの構成比と提示年収レンジの比較表。行クリックでその職種の一覧へ移動する。
+  function renderCategoryIncome(stats) {
+    if (!els.categoryIncome) return;
+    const rows = stats.categories.ranking.map((entry) => {
+      const pct = stats.total ? Math.round((entry.count / stats.total) * 1000) / 10 : 0;
+      const income = entry.income;
+      const range = income && income.minMedian !== null && income.maxMedian !== null
+        ? `${income.minMedian.toLocaleString("ja-JP")}〜${income.maxMedian.toLocaleString("ja-JP")}万円`
+        : "-";
+      const average = income ? `${income.average.toLocaleString("ja-JP")}万円` : "-";
+      return `<tr class="is-clickable" tabindex="0" data-category="${escapeXml(entry.name)}" title="${escapeXml(entry.name)}の求人一覧を見る">
+        <td>${escapeXml(entry.name)}</td><td>${entry.count.toLocaleString("ja-JP")}件</td><td>${pct}%</td>
+        <td>${range}</td><td>${average}</td></tr>`;
+    }).join("");
+    els.categoryIncome.innerHTML = rows
+      ? `<div class="table-scroll"><table class="stats-table">
+          <thead><tr><th>職種</th><th>件数</th><th>構成比</th><th>年収レンジ（中央値）</th><th>平均年収</th></tr></thead>
+          <tbody>${rows}</tbody></table></div>`
+      : "データがありません";
+    els.categoryIncome.querySelectorAll("[data-category]").forEach((row) => {
+      const activate = () => selectCategory(row.dataset.category);
+      row.addEventListener("click", activate);
+      row.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); }
+      });
+    });
   }
 
   function renderSkills() {

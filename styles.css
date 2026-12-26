@@ -2499,3 +2499,42 @@ a.tab {
     font-size: 15px;
   }
 }
+
+/* 職種別 構成比・年収レンジ比較表（統計ページ） */
+.table-scroll {
+  overflow-x: auto;
+}
+
+.stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-table th,
+.stats-table td {
+  padding: 8px 10px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid color-mix(in srgb, var(--muted) 16%, transparent);
+}
+
+.stats-table th:first-child,
+.stats-table td:first-child {
+  text-align: left;
+  font-weight: 700;
+}
+
+.stats-table thead th {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.stats-table tbody tr.is-clickable {
+  cursor: pointer;
+}
+
+.stats-table tbody tr.is-clickable:hover td:first-child {
+  color: var(--accent);
+}
