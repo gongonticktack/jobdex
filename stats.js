@@ -667,6 +667,7 @@ if (typeof document !== "undefined") {
         <td>${escapeXml(entry.name)}</td><td>${entry.count.toLocaleString("ja-JP")}件</td><td>${pct}%</td>
         <td>${range}</td><td>${average}</td></tr>`;
     }).join("");
+    els.categoryIncome.classList.toggle("empty", !rows);
     els.categoryIncome.innerHTML = rows
       ? `<div class="table-scroll"><table class="stats-table">
           <thead><tr><th>職種</th><th>件数</th><th>構成比</th><th>年収レンジ（中央値）</th><th>平均年収</th></tr></thead>

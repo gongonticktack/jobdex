@@ -2538,3 +2538,20 @@ a.tab {
 .stats-table tbody tr.is-clickable:hover td:first-child {
   color: var(--accent);
 }
+
+@media (max-width: 640px) {
+  .stats-table {
+    font-size: 12px;
+  }
+
+  .stats-table th,
+  .stats-table td {
+    padding: 7px 5px;
+  }
+
+  .stats-table th:first-child,
+  .stats-table td:first-child {
+    white-space: normal;
+    word-break: break-all;
+  }
+}
